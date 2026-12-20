@@ -35,12 +35,11 @@
 <body>
 <main>
   <h1>DeFormer</h1>
-  <p class="sub">스테레오 음원을 12개 악기 stem으로 분리 (drums · bass · vocals · piano · ac_guitar · e_guitar · wind · pitched_perc · keys · sitar · sfx · strings)</p>
+  <p class="sub">DeFormer-M · 스테레오 음원을 12개 악기 stem으로 분리 (drums · bass · vocals · piano · ac_guitar · e_guitar · wind · pitched_perc · keys · sitar · sfx · strings)</p>
 
   <div class="card">
     <div id="drop">오디오 파일을 드래그하거나 클릭해서 선택 (wav / mp3 / flac)<input id="file" type="file" accept="audio/*" hidden></div>
     <div class="row">
-      <label>모델 <select id="model"><option value="s">DeFormer-S (46M, 빠름)</option><option value="m">DeFormer-M (153M, 고품질)</option></select></label>
       <label>overlap <select id="overlap"><option value="0">0 (가장 빠름)</option><option value="0.25" selected>0.25</option><option value="0.5">0.5 (원본 기본값)</option></select></label>
       <button id="go" class="primary" disabled>분리 시작</button>
     </div>
@@ -74,7 +73,7 @@ function pick(f) { if (!f) return; file = f; drop.textContent = '🎵 ' + f.name
 $('#go').onclick = async () => {
   $('#go').disabled = true; stopAll(); $('#mixer').classList.add('hidden');
   const fd = new FormData();
-  fd.append('file', file); fd.append('model', $('#model').value); fd.append('overlap', $('#overlap').value);
+  fd.append('file', file); fd.append('overlap', $('#overlap').value);
   $('#status').textContent = '업로드 중…';
   const r = await fetch('/api/separate', { method: 'POST', body: fd });
   if (!r.ok) { $('#status').textContent = '에러: ' + await r.text(); $('#go').disabled = false; return; }
@@ -93,7 +92,7 @@ async function poll(id) {
   let msg = j.status;
   if (j.status === 'separating') msg += ` ${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
   if (j.status === 'queued' && j.queue) msg += ` (대기 ${j.queue})`;
-  if (j.status === 'done') msg = `완료 · ${j.filename} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-${j.model.toUpperCase()})`;
+  if (j.status === 'done') msg = `완료 · ${j.filename} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)`;
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
   if (j.status === 'done') { $('#go').disabled = !file; buildMixer(j); }

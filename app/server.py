@@ -31,25 +31,27 @@ CKPT_DIR = ROOT / "checkpoints"
 JOBS_DIR = ROOT / "jobs"
 JOBS_DIR.mkdir(exist_ok=True)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-MODELS = {"s": "deformer_s.pt", "m": "deformer_m.pt"}
+CKPT = CKPT_DIR / "deformer_m.pt"   # DeFormer-M only; `make download` fetches it
 
 app = FastAPI()
 jobs: dict = {}
 work: "queue.Queue[str]" = queue.Queue()
-_model_cache: dict = {}
+_model = None
 
 
-def get_model(key: str):
-    if key not in _model_cache:
-        _model_cache.clear()
-        torch.cuda.empty_cache()
-        model = make_lowmem(load_model(CKPT_DIR / MODELS[key], device=DEVICE), slot_group=4)
+def get_model():
+    """Load (and compile + warm up) DeFormer-M once; only the worker thread calls this."""
+    global _model
+    if _model is None:
+        if not CKPT.exists():
+            raise FileNotFoundError(f"{CKPT} missing: run `make download`")
+        model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4)
         if DEVICE == "cuda" and os.environ.get("DEFORMER_COMPILE", "1") == "1":
             compile_modules(model)
             with torch.no_grad():  # warm-up: pay the compile cost here, not inside the first job's ETA
                 model(torch.zeros(1, model.cfg.audio_channels, model.cfg.segment_samples, device=DEVICE))
-        _model_cache[key] = model
-    return _model_cache[key]
+        _model = model
+    return _model
 
 
 @torch.no_grad()
@@ -84,8 +86,9 @@ def run_job(job_id: str):
     job = jobs[job_id]
     d = JOBS_DIR / job_id
     try:
-        job.update(status="loading model" if job["model"] in _model_cache else "loading + compiling model (first run ~1 min)")
-        model = get_model(job["model"])
+        if _model is None:
+            job.update(status="loading + compiling model (~1 min)")
+        model = get_model()
         sr_model = model.cfg.sample_rate
         job.update(status="decoding audio")
         data, sr = sf.read(str(d / job["input"]), dtype="float32", always_2d=True)
@@ -128,6 +131,12 @@ def run_job(job_id: str):
 
 
 def worker():
+    try:  # load the model at startup so the first job does not wait for it
+        t = time.time()
+        get_model()
+        print(f"DeFormer-M ready on {DEVICE} ({time.time() - t:.0f}s)", flush=True)
+    except Exception:  # noqa: BLE001 - reported again by the first job
+        traceback.print_exc()
     while True:
         run_job(work.get())
 
@@ -136,9 +145,7 @@ threading.Thread(target=worker, daemon=True).start()
 
 
 @app.post("/api/separate")
-async def api_separate(file: UploadFile = File(...), model: str = Form("s"), overlap: float = Form(0.25)):
-    if model not in MODELS:
-        raise HTTPException(400, "model must be s or m")
+async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.25)):
     if not 0 <= overlap < 0.95:
         raise HTTPException(400, "overlap must be in [0, 0.95)")
     job_id = uuid.uuid4().hex[:12]
@@ -147,7 +154,7 @@ async def api_separate(file: UploadFile = File(...), model: str = Form("s"), ove
     ext = Path(file.filename or "x.wav").suffix.lower() or ".wav"
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
-    jobs[job_id] = {"id": job_id, "filename": file.filename, "input": f"input{ext}", "model": model,
+    jobs[job_id] = {"id": job_id, "filename": file.filename, "input": f"input{ext}", "model": "m",
                     "overlap": overlap, "status": "queued", "progress": 0.0}
     work.put(job_id)
     return {"id": job_id}

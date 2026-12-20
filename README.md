@@ -3,23 +3,16 @@
 Minimal web front end for [facebook/DeFormer](https://huggingface.co/facebook/DeFormer)
 (12-stem music source separation), tuned to run on a 16 GB GPU.
 
-## Setup
+## Usage
 
 ```bash
-git clone https://github.com/facebookresearch/DeFormer.git   # tested at 5adac7a
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ./DeFormer fastapi uvicorn python-multipart
-hf download facebook/DeFormer deformer_s.pt deformer_m.pt --local-dir checkpoints
+make download   # clone upstream code (pinned), create .venv with uv, fetch + verify deformer_m.pt
+make start      # http://127.0.0.1:8000  (make start HOST=0.0.0.0 PORT=9000)
 ```
 
-## Run
-
-```bash
-.venv/bin/python app/server.py        # http://localhost:8000
-```
-
-`HOST` / `PORT` set the address; `DEFORMER_COMPILE=0` turns off torch.compile.
-Results are written to `jobs/<id>/` as 16-bit FLAC; `http://localhost:8000/#<id>` reopens one.
+Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).
+`DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 16-bit FLAC;
+`http://localhost:8000/#<id>` reopens one. Needs `git`, `uv` and a CUDA GPU with 16 GB.
 
 ## What differs from upstream inference
 
@@ -28,6 +21,6 @@ Results are written to `jobs/<id>/` as 16-bit FLAC; `http://localhost:8000/#<id>
   attention / MLP run in chunks. Same math; outputs differ only by bf16 rounding.
 - Hot submodules are `torch.compile`d per module (about 2x faster, about half the VRAM).
 
-Speed on an RTX 5070 Ti (16 GB), 3:01 song, overlap 0.25: DeFormer-S about 52 s, DeFormer-M about 154 s.
+Speed on an RTX 5070 Ti (16 GB), 3:01 song, overlap 0.25: about 154 s.
 
 Model weights are CC-BY-NC 4.0 (non-commercial).
