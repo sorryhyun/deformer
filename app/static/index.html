@@ -14,7 +14,10 @@
   #drop { border:2px dashed var(--line); border-radius:10px; padding:28px; text-align:center; color:var(--dim); cursor:pointer; }
   #drop.over { border-color:var(--accent); color:var(--fg); }
   .row { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:12px; }
-  select, button, input[type=number] { background:#23272f; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
+  .url { display:flex; gap:8px; align-items:center; margin-top:12px; }
+  .url span { color:var(--dim); white-space:nowrap; }
+  #url { flex:1; min-width:0; }
+  select, button, input[type=number], input[type=url] { background:#23272f; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
   button:disabled { opacity:.5; }
   .bar { height:8px; background:#23272f; border-radius:4px; overflow:hidden; margin-top:10px; }
@@ -38,7 +41,8 @@
   <p class="sub">DeFormer-M · 스테레오 음원을 12개 악기 stem으로 분리 (drums · bass · vocals · piano · ac_guitar · e_guitar · wind · pitched_perc · keys · sitar · sfx · strings)</p>
 
   <div class="card">
-    <div id="drop">오디오 파일을 드래그하거나 클릭해서 선택 (wav / mp3 / flac)<input id="file" type="file" accept="audio/*" hidden></div>
+    <div id="drop">오디오 파일을 드래그하거나 클릭해서 선택 (wav / mp3 / flac / m4a …)<input id="file" type="file" accept="audio/*,video/*" hidden></div>
+    <div class="url"><span>또는 YouTube 링크</span><input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" spellcheck="false"></div>
     <div class="row">
       <label>overlap <select id="overlap"><option value="0">0 (가장 빠름)</option><option value="0.25" selected>0.25</option><option value="0.5">0.5 (원본 기본값)</option></select></label>
       <button id="go" class="primary" disabled>분리 시작</button>
@@ -62,20 +66,34 @@ const $ = s => document.querySelector(s);
 let file = null, tracks = [], duration = 0, playing = false;
 
 // ---------- upload ----------
-const drop = $('#drop'), input = $('#file');
+const drop = $('#drop'), input = $('#file'), urlIn = $('#url');
+const DROP_HINT = drop.firstChild.textContent;
 drop.onclick = () => input.click();
 input.onchange = () => pick(input.files[0]);
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); pick(e.dataTransfer.files[0]); };
-function pick(f) { if (!f) return; file = f; drop.textContent = '🎵 ' + f.name; $('#go').disabled = false; $('#status').textContent = '준비됨.'; }
+function pick(f) {
+  if (!f) return; file = f; urlIn.value = '';
+  drop.firstChild.textContent = '🎵 ' + f.name; $('#go').disabled = false; $('#status').textContent = '준비됨.';
+}
+// a link replaces the picked file (and vice versa); the button sends whichever is set
+urlIn.oninput = () => {
+  const u = urlIn.value.trim();
+  if (u) { file = null; input.value = ''; drop.firstChild.textContent = DROP_HINT; }
+  $('#go').disabled = !u && !file;
+  $('#status').textContent = u ? '준비됨 (링크).' : (file ? '준비됨.' : '파일을 선택하세요.');
+};
+urlIn.onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); };
+const ready = () => !!(file || urlIn.value.trim());
 
 $('#go').onclick = async () => {
   $('#go').disabled = true; stopAll(); $('#mixer').classList.add('hidden');
-  const fd = new FormData();
-  fd.append('file', file); fd.append('overlap', $('#overlap').value);
-  $('#status').textContent = '업로드 중…';
-  const r = await fetch('/api/separate', { method: 'POST', body: fd });
+  const fd = new FormData(), url = urlIn.value.trim();
+  fd.append('overlap', $('#overlap').value);
+  if (url) fd.append('url', url); else fd.append('file', file);
+  $('#status').textContent = url ? '요청 중…' : '업로드 중…';
+  const r = await fetch(url ? '/api/separate_url' : '/api/separate', { method: 'POST', body: fd });
   if (!r.ok) { $('#status').textContent = '에러: ' + await r.text(); $('#go').disabled = false; return; }
   const { id } = await r.json();
   history.replaceState(null, '', '#' + id);
@@ -90,13 +108,14 @@ async function poll(id) {
   const j = await r.json();
   $('#prog').style.width = (100 * (j.progress || 0)) + '%';
   let msg = j.status;
+  if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
   if (j.status === 'separating') msg += ` ${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
   if (j.status === 'queued' && j.queue) msg += ` (대기 ${j.queue})`;
   if (j.status === 'done') msg = `완료 · ${j.filename} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)`;
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
-  if (j.status === 'done') { $('#go').disabled = !file; buildMixer(j); }
-  else if (j.status === 'error') $('#go').disabled = !file;
+  if (j.status === 'done') { $('#go').disabled = !ready(); buildMixer(j); }
+  else if (j.status === 'error') $('#go').disabled = !ready();
   else setTimeout(() => poll(id), 700);
 }
 

@@ -1,0 +1,118 @@
+# DeFormer web UI bootstrap installer (Windows / PowerShell).
+#
+#   irm https://github.com/sorryhyun/deformer/releases/latest/download/install.ps1 | iex
+#
+# Installs uv if missing, downloads the latest release (no git or make needed),
+# then runs `python tasks.py download`: upstream DeFormer at the pinned commit,
+# .venv (CUDA torch picked from the driver by uv, triton-windows, FastAPI,
+# yt-dlp + deno, PyAV) and the checksum-verified DeFormer-M checkpoint.
+# Mirrors install.sh: keep the two in sync.
+#
+# Options (env vars, since args don't pass through `irm | iex`):
+#   $env:DEFORMER_VERSION = 'v0.1.0'   release tag, or a branch   (default: latest release, else main)
+#   $env:DEFORMER_DIR     = 'C:\path'  target directory           (default: .\deformer)
+
+$ErrorActionPreference = 'Stop'
+$Repo    = 'sorryhyun/deformer'
+$Version = $env:DEFORMER_VERSION
+$Dir     = if ($env:DEFORMER_DIR) { $env:DEFORMER_DIR } else { 'deformer' }
+
+function Say($m)  { Write-Host "==> $m" -ForegroundColor Cyan }
+function Die($m)  { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
+function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
+
+if (-not (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue)) {
+  Warn 'nvidia-smi not found: DeFormer-M needs an NVIDIA GPU with 16 GB (CPU works, very slowly)'
+}
+
+# 1. uv ----------------------------------------------------------------------
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+  Say 'installing uv (https://astral.sh/uv)'
+  irm https://astral.sh/uv/install.ps1 | iex
+  $env:Path = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:Path"
+}
+if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+  Die 'uv install failed; open a new PowerShell and re-run'
+}
+
+# 2. resolve the release tag -------------------------------------------------
+if (-not $Version) {
+  Say "resolving latest release of $Repo"
+  try {
+    $rel = irm "https://api.github.com/repos/$Repo/releases/latest" `
+              -Headers @{ Accept = 'application/vnd.github+json' }
+    $Version = $rel.tag_name
+  } catch { }
+  if (-not $Version) { Warn 'no release found, installing main'; $Version = 'main' }
+}
+Say "installing $Repo @ $Version -> $Dir\"
+
+if ((Test-Path $Dir) -and (Get-ChildItem -Force $Dir | Select-Object -First 1)) {
+  Die "$Dir\ already exists and is not empty - set `$env:DEFORMER_DIR to a different path"
+}
+
+# 3. download + extract ------------------------------------------------------
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("deformer-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+try {
+  # zipball + .NET unzip (UTF-8 entry names), not bsdtar: same choice as anima_lora's installer
+  $Zipball = "https://github.com/$Repo/archive/$Version.zip"
+  Say "downloading $Zipball"
+  $zip = Join-Path $Tmp 'src.zip'
+  $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+  if ($curl) {
+    & $curl.Source -L --fail --retry 5 --retry-all-errors --retry-delay 2 -o $zip $Zipball
+    if ($LASTEXITCODE -ne 0) { Die "download failed (curl exit $LASTEXITCODE): $Zipball" }
+  } else {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $Zipball -OutFile $zip -UseBasicParsing
+  }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $Tmp, [System.Text.Encoding]::UTF8)
+  $top = Get-ChildItem -Directory $Tmp | Select-Object -First 1
+  if (-not $top) { Die 'unexpected archive layout' }
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  Copy-Item -Path (Join-Path $top.FullName '*') -Destination $Dir -Recurse -Force
+} finally {
+  Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
+}
+
+Set-Location $Dir
+
+# 4. upstream code + .venv + checkpoint ----------------------------------------
+# Best-effort Defender exclusions: real-time scanning often locks uv's freshly
+# written .exe trampolines ("Access is denied"). Needs elevation; no-ops
+# otherwise, and tasks.py retries the install anyway.
+$uvCache = Join-Path $env:LOCALAPPDATA 'uv'
+try {
+  Add-MpPreference -ExclusionPath (Resolve-Path '.').Path, $uvCache -ErrorAction Stop
+  Say 'added Windows Defender exclusions for the install dir + uv cache'
+} catch { }
+
+Say 'running tasks.py download (CUDA torch + DeFormer-M checkpoint; may take a while)'
+uv run --no-project --python 3.12 python tasks.py download
+if ($LASTEXITCODE -ne 0) {
+  Write-Host @"
+
+tasks.py download failed (exit $LASTEXITCODE). If the error says "Access is denied",
+antivirus blocked uv's .exe files: add folder exclusions for
+    $((Resolve-Path '.').Path)
+    $uvCache
+then re-run, from $((Resolve-Path '.').Path):
+    uv run --no-project --python 3.12 python tasks.py download
+"@ -ForegroundColor Yellow
+  Die 'install incomplete'
+}
+
+Write-Host ""
+Write-Host "[OK] installed to $Dir\" -ForegroundColor Green
+Write-Host @"
+
+Start it with start.bat in $Dir (double-click), or:
+  cd $Dir; .venv\Scripts\python.exe tasks.py start
+Opens http://127.0.0.1:8000; the first start compiles the model (~1 min).
+
+Drop an audio file or paste a YouTube link in the page.
+Model weights are CC-BY-NC 4.0 (non-commercial).
+"@

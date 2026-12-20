@@ -1,41 +1,31 @@
-.PHONY: download start
+# Thin dispatcher -> tasks.py (stdlib-only, cross-platform; the source of truth).
+# `make <target>` runs `python tasks.py <target> $(ARGS)`; make-line variables
+# (HOST=0.0.0.0 PORT=9000 OPEN=0 DEFORMER_COMPILE=0) are exported as env vars.
+#
+#   make download   upstream DeFormer (pinned) + .venv + sha256-verified checkpoint
+#   make start      web UI on http://127.0.0.1:8000, opened in the browser
 
-# everything runs through .venv/bin/* directly, so no `source .venv/bin/activate` is needed
-PY        := .venv/bin/python
-UV        ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
-CKPT      := checkpoints/deformer_m.pt
-CKPT_SHA  := 71e7349625f591af13ecfb2a6dee3411f80609be7066bb278826ef0952d6f7ae
-UPSTREAM  := https://github.com/facebookresearch/DeFormer.git
-UPSTREAM_REV := 5adac7a
-HOST      ?= 127.0.0.1
-PORT      ?= 8000
-OPEN      ?= 1
-# browser URL: 0.0.0.0 is a bind address, not a reachable one
-URL       := http://$(if $(filter 0.0.0.0,$(HOST)),127.0.0.1,$(HOST)):$(PORT)/
+.DEFAULT_GOAL := help
+.SUFFIXES:
+MAKEFLAGS += --no-builtin-rules
 
-# code + Python env + DeFormer-M checkpoint (checksum-verified)
-download: .venv/.installed $(CKPT)
+ifeq ($(OS),Windows_NT)
+VENV_PY := .venv/Scripts/python.exe
+else
+VENV_PY := .venv/bin/python
+endif
+UV ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
+# the venv's interpreter once it exists; before that (first `make download`) a uv-managed 3.12
+PY := $(if $(wildcard $(VENV_PY)),$(VENV_PY),$(UV) run --no-project --python 3.12 python)
 
-# web UI on http://$(HOST):$(PORT); the model loads and compiles at startup (~1 min the first time).
-# Opens the page in a browser once the server answers (OPEN=0 to skip).
-start: .venv/.installed
-	@test -f $(CKPT) || { echo "$(CKPT) missing: run 'make download' first"; exit 1; }
-	@if [ "$(OPEN)" = 1 ]; then \
-	  ( for i in $$(seq 120); do \
-	      curl -fs -o /dev/null $(URL) && exec $(PY) -m webbrowser -t $(URL) >/dev/null 2>&1; sleep 0.5; \
-	    done ) & \
-	fi
-	HOST=$(HOST) PORT=$(PORT) $(PY) app/server.py
+export
 
-DeFormer/pyproject.toml:
-	git clone $(UPSTREAM) DeFormer
-	git -C DeFormer checkout -q $(UPSTREAM_REV)
+.PHONY: help FORCE
+help:
+	@$(PY) tasks.py --help
 
-.venv/.installed: DeFormer/pyproject.toml
-	test -x $(PY) || $(UV) venv --python 3.12 .venv
-	$(UV) pip install --python $(PY) -e ./DeFormer fastapi uvicorn python-multipart huggingface_hub
-	touch $@
+FORCE:
+Makefile: ;
 
-$(CKPT): .venv/.installed
-	.venv/bin/hf download facebook/DeFormer deformer_m.pt --local-dir checkpoints
-	echo "$(CKPT_SHA)  $(CKPT)" | sha256sum -c -
+%: FORCE
+	@$(PY) tasks.py $@ $(ARGS)

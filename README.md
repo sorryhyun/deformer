@@ -3,16 +3,43 @@
 Minimal web front end for [facebook/DeFormer](https://huggingface.co/facebook/DeFormer)
 (12-stem music source separation), tuned to run on a 16 GB GPU.
 
-## Usage
+## Install
+
+Installs [uv](https://astral.sh/uv) if missing, downloads the latest release into `./deformer`, and
+runs `python tasks.py download` (upstream code at a pinned commit, `.venv`, checksum-verified checkpoint).
+No git or make needed.
 
 ```bash
-make download   # clone upstream code (pinned), create .venv with uv, fetch + verify deformer_m.pt
+# Linux / macOS
+curl -LsSf https://github.com/sorryhyun/deformer/releases/latest/download/install.sh | sh
+cd deformer && make start          # or: .venv/bin/python tasks.py start
+```
+```powershell
+# Windows (PowerShell)
+irm https://github.com/sorryhyun/deformer/releases/latest/download/install.ps1 | iex
+# then double-click deformer\start.bat
+```
+
+Needs an NVIDIA GPU with 16 GB. `DEFORMER_DIR` / `DEFORMER_VERSION` pick the target directory and
+release tag (or branch). On Windows, uv picks the CUDA torch build from the driver and `triton-windows`
+is installed for torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
+
+## Usage
+
+From a clone (`make X` just runs `python tasks.py X`):
+
+```bash
+make download   # upstream code (pinned), .venv with uv, fetch + verify deformer_m.pt
 make start      # http://127.0.0.1:8000, opened in the browser  (make start HOST=0.0.0.0 PORT=9000, OPEN=0 to skip)
 ```
 
 Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).
 `DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 16-bit FLAC;
-`http://localhost:8000/#<id>` reopens one. Needs `git`, `uv` and a CUDA GPU with 16 GB.
+`http://localhost:8000/#<id>` reopens one.
+
+Besides file upload, the page takes a YouTube link (anything yt-dlp supports): the best audio stream
+is downloaded with yt-dlp, then separated. yt-dlp, deno (its JS runtime for YouTube) and PyAV (decodes
+m4a / webm without a system ffmpeg) are installed into `.venv` from `requirements.txt`.
 
 ## What differs from upstream inference
 

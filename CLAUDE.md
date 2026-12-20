@@ -4,29 +4,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebookresearch/DeFormer) (12-stem music source separation), tuned to run DeFormer-M on a 16 GB GPU. This repo holds only `app/` (+ Makefile); the model code is the upstream repo, cloned into `DeFormer/` at a pinned commit and installed editable into `.venv`. `DeFormer/`, `.venv/`, `checkpoints/` and `jobs/` are all gitignored.
+A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebookresearch/DeFormer) (12-stem music source separation), tuned to run DeFormer-M on a 16 GB GPU. This repo holds `app/`, `tasks.py` and the installers; the model code is the upstream repo, downloaded into `DeFormer/` at a pinned commit and installed editable into `.venv`. `DeFormer/`, `.venv/`, `checkpoints/` and `jobs/` are all gitignored.
 
 ## Commands
 
 ```bash
-make download                        # clone DeFormer @ UPSTREAM_REV, create .venv (uv, py3.12), fetch + sha256-verify checkpoints/deformer_m.pt
+make download                        # fetch DeFormer @ UPSTREAM_REV (zip), create .venv (uv, py3.12), fetch + sha256-verify checkpoints/deformer_m.pt
 make start                           # http://127.0.0.1:8000, opens the browser when up; HOST=0.0.0.0 PORT=9000 / OPEN=0 to override
 DEFORMER_COMPILE=0 make start        # skip torch.compile (faster startup, slower + more VRAM)
 ```
+
+The Makefile is a thin dispatcher: `make X` runs `python tasks.py X` (stdlib-only, cross-platform, the source of truth: `UPSTREAM_REV`, `CKPT_SHA`, Windows-only install flags). Deps on top of upstream are in `requirements.txt`. `install.sh` / `install.ps1` (attached to GitHub releases, `releases/latest/download/install.*`) install uv, download the latest release tarball/zip and run `uv run --no-project --python 3.12 python tasks.py download`; keep the two in sync. Windows starts with `start.bat`.
 
 Everything runs via `.venv/bin/python` directly; no venv activation needed. There are no tests, linter, or build step. Verifying a change means starting the server (model loads + compiles at startup, ~30-60 s) and running a separation through the UI or `POST /api/separate`.
 
 ## Architecture
 
 **`app/server.py`** — FastAPI app, single process:
-- One daemon worker thread owns the GPU. It loads/compiles/warms up the model at startup, then pulls job ids from a `queue.Queue` and runs them one at a time. Only this thread may call `get_model()`.
+- One daemon worker thread owns the GPU. It loads/compiles/warms up the model at startup (if compile or warm-up throws, e.g. no working Triton on Windows, it reloads the model uncompiled), then pulls job ids from a `queue.Queue` and runs them one at a time. Only this thread may call `get_model()`.
 - `separate()` reimplements upstream `deformer.Separator`'s Hann-window overlap-add so it can report per-segment progress/ETA.
 - Job state lives in the in-memory `jobs` dict while the server runs; on completion it is also written to `jobs/<id>/result.json`, which `GET /api/jobs/{id}` falls back to after a restart. Stems are written as 16-bit FLAC in parallel (thread pool; libsndfile releases the GIL) and include an amplitude envelope normalized to the mix peak for waveform drawing.
+- `POST /api/separate_url` (form `url`, `overlap`) downloads the link's best audio with yt-dlp on its own thread (status `downloading`), then queues the job like an upload. yt-dlp gets the venv's `deno` path explicitly since `.venv/bin` is not on PATH. `load_audio` tries libsndfile, then PyAV (m4a, webm/opus).
 - API: `POST /api/separate` (multipart `file`, `overlap` in [0, 0.95)), `GET /api/jobs/{id}` (polled), `GET /jobs/{id}/{file}` (path-traversal checked). `/` serves `app/static/index.html`, a single self-contained page; `/#<id>` reopens a job.
 
 **`app/lowmem.py`** — monkey-patches the upstream model instance for low VRAM, keeping the same math:
 - `make_lowmem` replaces `model.forward` to decode slots `slot_group` at a time (server uses 4) instead of all 12, and replaces every `AxialJointBlock.forward` to run time/freq attention and the MLP in `CHUNKS` pieces along independent batch axes.
 - `compile_modules` applies `torch.compile(dynamic=False)` per hot submodule (De-Mix attn/MLP, fusions, encoder), deliberately not whole `forward()`, so the chunk/slot loops are not unrolled into one huge graph. Dynamo cache/recompile limits are raised because each distinct chunk shape compiles once.
-- These patches depend on upstream private internals (`_stft`, `_encode`, `_istft`, `_body_autocast`, `bottleneck`, `fusions`, `upsamplers`, `PerSlotReadout.slots`, `AxialJointBlock.time_attn/freq_attn/mlp`). If `UPSTREAM_REV` in the Makefile is bumped, check them against the new upstream `deformer/model/` code. Outputs should match upstream inference up to bf16 rounding.
+- These patches depend on upstream private internals (`_stft`, `_encode`, `_istft`, `_body_autocast`, `bottleneck`, `fusions`, `upsamplers`, `PerSlotReadout.slots`, `AxialJointBlock.time_attn/freq_attn/mlp`). If `UPSTREAM_REV` in `tasks.py` is bumped, check them against the new upstream `deformer/model/` code. Outputs should match upstream inference up to bf16 rounding.
 
-Only DeFormer-M (`checkpoints/deformer_m.pt`) is supported; the checkpoint's SHA-256 is pinned in the Makefile. Model weights are CC-BY-NC 4.0.
+Only DeFormer-M (`checkpoints/deformer_m.pt`) is supported; the checkpoint's SHA-256 is pinned in `tasks.py`. Model weights are CC-BY-NC 4.0.

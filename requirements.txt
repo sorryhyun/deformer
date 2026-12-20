@@ -1,0 +1,10 @@
+# Web UI deps on top of upstream DeFormer (installed with `-e ./DeFormer` by tasks.py download).
+fastapi
+uvicorn
+python-multipart
+huggingface_hub
+# YouTube links: yt-dlp needs a JS runtime for YouTube; the deno wheel puts one in .venv
+yt-dlp[default]
+deno
+# PyAV (bundled FFmpeg) decodes what libsndfile cannot (m4a, webm/opus), so no system ffmpeg is needed
+av

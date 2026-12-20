@@ -14,6 +14,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import av
 import numpy as np
 import soundfile as sf
 import torch
@@ -32,6 +33,7 @@ JOBS_DIR = ROOT / "jobs"
 JOBS_DIR.mkdir(exist_ok=True)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT = CKPT_DIR / "deformer_m.pt"   # DeFormer-M only; `make download` fetches it
+VENV_DENO = Path(sys.executable).parent / ("deno.exe" if os.name == "nt" else "deno")
 
 app = FastAPI()
 jobs: dict = {}
@@ -47,11 +49,76 @@ def get_model():
             raise FileNotFoundError(f"{CKPT} missing: run `make download`")
         model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4)
         if DEVICE == "cuda" and os.environ.get("DEFORMER_COMPILE", "1") == "1":
-            compile_modules(model)
-            with torch.no_grad():  # warm-up: pay the compile cost here, not inside the first job's ETA
-                model(torch.zeros(1, model.cfg.audio_channels, model.cfg.segment_samples, device=DEVICE))
+            try:
+                compile_modules(model)
+                with torch.no_grad():  # warm-up: pay the compile cost here, not inside the first job's ETA
+                    model(torch.zeros(1, model.cfg.audio_channels, model.cfg.segment_samples, device=DEVICE))
+            except Exception:  # noqa: BLE001 - e.g. no working Triton (Windows): run eager, slower but same output
+                traceback.print_exc()
+                print("torch.compile failed; falling back to eager mode (DEFORMER_COMPILE=0)", flush=True)
+                del model
+                torch.cuda.empty_cache()
+                model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4)
         _model = model
     return _model
+
+
+def load_audio(path: Path) -> tuple[torch.Tensor, int]:
+    """Decode to float32 [C, N]: libsndfile first (wav/flac/mp3/ogg), PyAV (bundled FFmpeg) for the rest (m4a, webm/opus, ...)."""
+    try:
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        return torch.from_numpy(np.ascontiguousarray(data.T)), sr
+    except sf.LibsndfileError:
+        pass
+    with av.open(str(path)) as f:
+        stream = f.streams.audio[0]
+        sr, ch = stream.codec_context.rate, min(2, stream.codec_context.channels)
+        # convert only to packed float32 (stereo/mono) at the native rate; the model-rate resample happens later
+        res = av.AudioResampler(format="flt", layout="stereo" if ch == 2 else "mono", rate=sr)
+        chunks = [fr.to_ndarray() for frame in f.decode(stream) for fr in res.resample(frame)]
+        chunks += [fr.to_ndarray() for fr in res.resample(None)]
+    data = np.concatenate(chunks, axis=1)              # packed: [1, N * C]
+    return torch.from_numpy(np.ascontiguousarray(data.reshape(-1, ch).T)), sr
+
+
+def fetch_url(job_id: str):
+    """Download a YouTube (or any yt-dlp supported) link's best audio stream, then queue the job."""
+    import yt_dlp
+    job = jobs[job_id]
+    d = JOBS_DIR / job_id
+
+    def hook(h):
+        if h["status"] == "downloading":
+            total = h.get("total_bytes") or h.get("total_bytes_estimate")
+            if total:
+                job.update(progress=min(1.0, h.get("downloaded_bytes", 0) / total), eta=h.get("eta") or 0)
+
+    opts = {
+        "format": "bestaudio/best", "outtmpl": str(d / "input.%(ext)s"),
+        "noplaylist": True, "extract_flat": "in_playlist",   # watch?v=…&list=… -> the video; a bare playlist is refused fast
+        "quiet": True, "no_warnings": True, "noprogress": True, "progress_hooks": [hook],
+        # YouTube needs a JS runtime; `make download` installs deno into .venv/bin, which is not on PATH
+        "js_runtimes": {"deno": {"path": str(VENV_DENO)} if VENV_DENO.exists() else {}},
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(job["url"], download=False)
+            if info.get("_type") == "playlist":
+                raise ValueError("재생목록이 아닌 단일 영상 링크를 넣어주세요")
+            if info.get("is_live"):
+                raise ValueError("라이브 스트림은 지원하지 않습니다")
+            job.update(filename=info.get("title") or job["url"], duration=info.get("duration"))
+            ydl.process_ie_result(info, download=True)
+        files = [p for p in d.glob("input.*") if not p.name.endswith((".part", ".ytdl"))]
+        if not files:
+            raise FileNotFoundError("다운로드된 오디오 파일이 없습니다")
+        job.update(input=files[0].name, status="queued", progress=0.0, eta=0)
+        work.put(job_id)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        msg = str(e).removeprefix("ERROR: ")
+        job.update(status="error", error=f"다운로드 실패: {msg}")
+        shutil.rmtree(d, ignore_errors=True)
 
 
 @torch.no_grad()
@@ -91,8 +158,7 @@ def run_job(job_id: str):
         model = get_model()
         sr_model = model.cfg.sample_rate
         job.update(status="decoding audio")
-        data, sr = sf.read(str(d / job["input"]), dtype="float32", always_2d=True)
-        wav = torch.from_numpy(np.ascontiguousarray(data.T))
+        wav, sr = load_audio(d / job["input"])
         if wav.shape[0] == 1:
             wav = wav.repeat(2, 1)
         wav = wav[:2]
@@ -157,6 +223,22 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.25)
     jobs[job_id] = {"id": job_id, "filename": file.filename, "input": f"input{ext}", "model": "m",
                     "overlap": overlap, "status": "queued", "progress": 0.0}
     work.put(job_id)
+    return {"id": job_id}
+
+
+@app.post("/api/separate_url")
+def api_separate_url(url: str = Form(...), overlap: float = Form(0.25)):
+    url = url.strip()
+    if not 0 <= overlap < 0.95:
+        raise HTTPException(400, "overlap must be in [0, 0.95)")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "http(s) 링크만 지원합니다")
+    job_id = uuid.uuid4().hex[:12]
+    (JOBS_DIR / job_id).mkdir()
+    jobs[job_id] = {"id": job_id, "filename": url, "url": url, "model": "m",
+                    "overlap": overlap, "status": "downloading", "progress": 0.0}
+    # downloads run on their own thread so they never hold up the GPU worker
+    threading.Thread(target=fetch_url, args=(job_id,), daemon=True).start()
     return {"id": job_id}
 
 
