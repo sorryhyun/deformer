@@ -179,6 +179,12 @@ function seekTo(sec) {
   if (playing) { stopSources(); startAt(sec); } else pausedAt = sec;
 }
 $('#seek').oninput = e => seekTo(e.target.value / 1000 * duration);
+// don't overwrite the slider while it is being dragged (focus is not enough: it stays on the
+// slider after the drag, so a later waveform click would leave the slider frozen)
+let seeking = false;
+$('#seek').addEventListener('pointerdown', () => { seeking = true; });
+addEventListener('pointerup', () => { seeking = false; });
+addEventListener('pointercancel', () => { seeking = false; });
 
 function drawAll() {
   const pos = now() / (duration || 1);
@@ -204,7 +210,7 @@ function drawAll() {
 (function frame() {
   if (tracks.length) {
     if (playing && now() >= duration) { stopAll(); pausedAt = 0; }
-    if (document.activeElement !== $('#seek')) $('#seek').value = 1000 * now() / (duration || 1);
+    if (!seeking) $('#seek').value = 1000 * now() / (duration || 1);
     $('#time').textContent = `${fmt(now())} / ${fmt(duration)}`;
     drawAll();
   }
