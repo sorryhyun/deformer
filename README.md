@@ -7,7 +7,7 @@ Minimal web front end for [facebook/DeFormer](https://huggingface.co/facebook/De
 
 ```bash
 make download   # clone upstream code (pinned), create .venv with uv, fetch + verify deformer_m.pt
-make start      # http://127.0.0.1:8000  (make start HOST=0.0.0.0 PORT=9000)
+make start      # http://127.0.0.1:8000, opened in the browser  (make start HOST=0.0.0.0 PORT=9000, OPEN=0 to skip)
 ```
 
 Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).

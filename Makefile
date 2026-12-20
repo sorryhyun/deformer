@@ -9,13 +9,22 @@ UPSTREAM  := https://github.com/facebookresearch/DeFormer.git
 UPSTREAM_REV := 5adac7a
 HOST      ?= 127.0.0.1
 PORT      ?= 8000
+OPEN      ?= 1
+# browser URL: 0.0.0.0 is a bind address, not a reachable one
+URL       := http://$(if $(filter 0.0.0.0,$(HOST)),127.0.0.1,$(HOST)):$(PORT)/
 
 # code + Python env + DeFormer-M checkpoint (checksum-verified)
 download: .venv/.installed $(CKPT)
 
-# web UI on http://$(HOST):$(PORT); the model loads and compiles at startup (~1 min the first time)
+# web UI on http://$(HOST):$(PORT); the model loads and compiles at startup (~1 min the first time).
+# Opens the page in a browser once the server answers (OPEN=0 to skip).
 start: .venv/.installed
 	@test -f $(CKPT) || { echo "$(CKPT) missing: run 'make download' first"; exit 1; }
+	@if [ "$(OPEN)" = 1 ]; then \
+	  ( for i in $$(seq 120); do \
+	      curl -fs -o /dev/null $(URL) && exec $(PY) -m webbrowser -t $(URL) >/dev/null 2>&1; sleep 0.5; \
+	    done ) & \
+	fi
 	HOST=$(HOST) PORT=$(PORT) $(PY) app/server.py
 
 DeFormer/pyproject.toml:
