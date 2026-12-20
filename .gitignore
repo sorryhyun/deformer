@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+checkpoints/
+jobs/
+# upstream code: cloned separately (see README)
+DeFormer/
