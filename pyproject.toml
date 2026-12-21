@@ -24,6 +24,14 @@ dependencies = [
     "av",
 ]
 
+# Optional (`DEFORMER_FA2=1 make download`): FlashAttention with fp16 accumulation for RTX 50-series
+# cards (sm_120) on Linux, from sorryhyun/flash-attention-fp16. app/lowmem.py puts the head-dim-64
+# attentions on it when it is installed and the card is sm_120; anything else keeps SDPA.
+[dependency-groups]
+fa2-sm120 = [
+    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261221/flash_attn-2.8.3+sm120.261221-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
 [tool.uv]
 package = false
 environments = [

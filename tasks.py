@@ -2,6 +2,7 @@
 """Cross-platform task runner; the Makefile forwards every target here.
 
     python tasks.py download     # upstream DeFormer @ UPSTREAM_REV, .venv, checksum-verified checkpoint
+                                 # env DEFORMER_FA2=1: also the fp16 FlashAttention wheel (RTX 50-series, Linux)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0
 
 Standard library only: `download` runs before .venv exists, through
@@ -69,9 +70,19 @@ def fetch_upstream():
     stamp.write_text(UPSTREAM_REV + "\n")
 
 
+def want_fa2() -> bool:
+    """The optional `fa2-sm120` group (flash-attention-fp16, RTX 50-series on Linux):
+    DEFORMER_FA2=1 installs it, DEFORMER_FA2=0 removes it, unset keeps what .venv already has."""
+    env = os.environ.get("DEFORMER_FA2")
+    if env is not None:
+        return env == "1"
+    return any((ROOT / ".venv").glob("lib/python*/site-packages/flash_attn"))
+
+
 def install_venv():
     """.venv exactly as uv.lock pins it (pyproject.toml), then yt-dlp past the lock: YouTube breaks old releases."""
-    for cmd in ([uv(), "sync", "--project", ROOT, "--locked"],
+    groups = ["--group", "fa2-sm120"] if want_fa2() else []
+    for cmd in ([uv(), "sync", "--project", ROOT, "--locked", *groups],
                 [uv(), "pip", "install", "--python", VENV_PY, "--upgrade", "yt-dlp[default]"]):
         for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
             try:

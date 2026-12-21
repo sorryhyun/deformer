@@ -24,6 +24,12 @@ Needs an NVIDIA GPU with 16 GB. `DEFORMER_DIR` / `DEFORMER_VERSION` pick the tar
 release tag (or branch). Dependencies are locked in `uv.lock`; torch is 2.16 + CUDA 13.5 (the NVIDIA driver must
 support CUDA 13.5). On Windows `triton-windows` is installed for torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
 
+RTX 50-series on Linux: `DEFORMER_FA2=1 make download` also installs
+[flash-attention-fp16](https://github.com/sorryhyun/flash-attention-fp16) (FlashAttention with fp16
+accumulation, built for sm_120). The attention then runs on it and a 4 s segment takes about 10%
+less time (2.23 s to 2.00 s on an RTX 5070 Ti), with stems as close to an fp32 pass as before.
+Other cards keep PyTorch's attention; `DEFORMER_FA2=0 make start` turns it off, `DEFORMER_FA2=0 make download` removes it.
+
 ## Usage
 
 From a clone (`make X` just runs `python tasks.py X`):
