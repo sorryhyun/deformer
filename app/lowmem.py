@@ -8,30 +8,56 @@ import types
 import torch
 import torch.nn.functional as F
 
-from deformer.model.blocks import AxialJointBlock, PerSlotReadout
+from deformer.model.blocks import DeMixBottleneck, PerSlotReadout
 
-CHUNKS = 4  # split the batch axes of every De-Mix layer into this many pieces
-
-
-def _chunked(fn, x, n):
-    """Apply fn to x split along dim 0 (rows are independent), writing into one output buffer."""
-    out = torch.empty_like(x)
-    for i in range(0, x.shape[0], n):
-        out[i:i + n] = fn(x[i:i + n])
-    return out
+CHUNKS = 4  # split the row axis of every De-Mix attention (and its MLP) into this many pieces
 
 
-def _axial_forward_lowmem(self, x):
-    """Same as AxialJointBlock.forward, with attention rows and MLP tokens processed in chunks."""
-    B, K, Fr, T, C = x.shape
-    h = x.permute(0, 2, 1, 3, 4).reshape(B * Fr, K * T, C)
-    h = _chunked(self.time_attn, h, -(-h.shape[0] // CHUNKS))
-    x = h.view(B, Fr, K, T, C).permute(0, 2, 1, 3, 4)
-    h = x.permute(0, 3, 1, 2, 4).reshape(B * T, K * Fr, C)
-    h = _chunked(self.freq_attn, h, -(-h.shape[0] // CHUNKS))
-    x = h.view(B, T, K, Fr, C).permute(0, 2, 3, 1, 4)
-    flat = x.reshape(-1, C)
-    return _chunked(self.mlp, flat, -(-flat.shape[0] // CHUNKS)).view(x.shape)
+def _demix_step(mods, src, dst):
+    """Rows src [n, B, K, L, C] through mods (residual, row-local) -> dst [L', B, K, n, C].
+
+    dst is a slice of the other layout's buffer, so the residual add and the transposed
+    store are one write (torch.compile fuses dst.copy_ into the last pointwise kernel).
+    """
+    n, B, K, L, C = src.shape
+    h = src.view(n * B, K * L, C)
+    for m in mods:
+        h = m(h)
+    dst.copy_(h.view(n, B, K, L, C).permute(3, 1, 2, 0, 4))
+
+
+class LowMemBottleneck(DeMixBottleneck):
+    """DeMixBottleneck with the same math, without materializing a relayout per attention.
+
+    The slot streams live in two buffers: A [Fr, B, K, T, C] (time attention rows) and
+    B [T, B, K, Fr, C] (frequency attention rows). Each layer reads A in Fr chunks and writes
+    time attention into B, then reads B in T chunks and writes frequency attention + MLP (token-wise,
+    so it can follow in the same chunk) back into A. Two full-size writes per layer instead of six copies.
+
+    Installed by swapping the loaded instance's class (`make_lowmem`); `step` is replaced by its
+    compiled version in `compile_modules`.
+    """
+
+    step = staticmethod(_demix_step)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """x [B, C, Fr, T] -> per-slot latents [B, K, Fr, T, C]."""
+        Bn, _, Fr, T = x.shape
+        K, W = self.n_slots, self.width
+        h = self.expand(x.permute(0, 2, 3, 1)).view(Bn, Fr, T, K, W)
+        a = torch.empty(Fr, Bn, K, T, W, device=x.device, dtype=torch.result_type(h, self.embed))
+        torch.add(h.permute(1, 0, 3, 2, 4), self.embed.view(K, 1, W), out=a)
+        del h
+        b = torch.empty(T, Bn, K, Fr, W, device=x.device, dtype=a.dtype)
+        step = self.step
+        nf, nt = -(-Fr // CHUNKS), -(-T // CHUNKS)
+        for blk in self.blocks:
+            for i in range(0, Fr, nf):
+                step((blk.time_attn,), a[i:i + nf], b[:, :, :, i:i + nf])
+            for i in range(0, T, nt):
+                step((blk.freq_attn, blk.mlp), b[i:i + nt], a[:, :, :, i:i + nt])
+        del b
+        return self.contract(a.permute(1, 2, 0, 3, 4)) * self.affine_scale + self.affine_shift
 
 
 def _decode_group(self, x, levels, k0):
@@ -69,25 +95,20 @@ def _forward_lowmem(self, mix: torch.Tensor, additivity_mask=None):
 def make_lowmem(model, slot_group: int = 3):
     model._slot_group = slot_group
     model.forward = types.MethodType(_forward_lowmem, model)
-    for mod in model.modules():
-        if isinstance(mod, AxialJointBlock):
-            mod.forward = types.MethodType(_axial_forward_lowmem, mod)
+    model.bottleneck.__class__ = LowMemBottleneck
     return model
 
 
 def compile_modules(model):
-    """torch.compile the hot submodules (De-Mix attention/MLP, fusions, encoder) with static shapes.
+    """torch.compile the hot parts (De-Mix chunk steps, fusions, encoder) with static shapes.
 
     Compiling whole forward() is avoided: the slot-group / chunk loops would be unrolled into one
-    huge graph. Per-module graphs compile once per distinct chunk shape.
+    huge graph. Each graph compiles once per distinct chunk shape.
     """
     torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 256)
     if hasattr(torch._dynamo.config, "recompile_limit"):
         torch._dynamo.config.recompile_limit = max(torch._dynamo.config.recompile_limit, 256)
-    for mod in model.modules():
-        if isinstance(mod, AxialJointBlock):
-            for sub in (mod.time_attn, mod.freq_attn, mod.mlp):
-                sub.compile(dynamic=False)
+    model.bottleneck.step = torch.compile(_demix_step, dynamic=False)
     for f in model.fusions:
         f.compile(dynamic=False)
     for e in model.encoder:
