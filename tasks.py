@@ -28,8 +28,6 @@ UPSTREAM_REV = "5adac7a7b51dab825457565a207fcfaae3d838cd"   # private internals 
 UPSTREAM_DIR = ROOT / "DeFormer"
 CKPT = ROOT / "checkpoints" / "deformer_m.pt"
 CKPT_SHA = "71e7349625f591af13ecfb2a6dee3411f80609be7066bb278826ef0952d6f7ae"
-REQS = ROOT / "requirements.txt"
-STAMP = ROOT / ".venv" / ".installed"
 
 
 def say(msg: str):
@@ -72,26 +70,18 @@ def fetch_upstream():
 
 
 def install_venv():
-    if not VENV_PY.exists():
-        run(uv(), "venv", "--python", "3.12", ROOT / ".venv")
-    deps = [REQS, Path(__file__), UPSTREAM_DIR / ".deformer_rev"]
-    if STAMP.exists() and all(STAMP.stat().st_mtime >= p.stat().st_mtime for p in deps if p.exists()):
-        return
-    cmd = [uv(), "pip", "install", "--python", VENV_PY, "-e", UPSTREAM_DIR, "-r", REQS]
-    if WIN:
-        # PyPI's Windows torch wheels are CPU-only: let uv pick the CUDA index from the driver.
-        # triton-windows makes torch.compile work; if it does not, the server falls back to eager.
-        cmd += ["--torch-backend", "auto", "triton-windows"]
-    for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
-        try:
-            run(*cmd)
-            break
-        except subprocess.CalledProcessError:
-            if attempt == 2:
-                raise
-            say(f"uv pip install failed, retrying ({attempt + 1}/2)")
-            time.sleep(3)
-    STAMP.touch()
+    """.venv exactly as uv.lock pins it (pyproject.toml), then yt-dlp past the lock: YouTube breaks old releases."""
+    for cmd in ([uv(), "sync", "--project", ROOT, "--locked"],
+                [uv(), "pip", "install", "--python", VENV_PY, "--upgrade", "yt-dlp[default]"]):
+        for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
+            try:
+                run(*cmd)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+                say(f"uv failed, retrying ({attempt + 1}/2)")
+                time.sleep(3)
 
 
 def sha256(p: Path) -> str:

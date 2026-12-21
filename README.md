@@ -21,8 +21,8 @@ irm https://github.com/sorryhyun/deformer/releases/latest/download/install.ps1 |
 ```
 
 Needs an NVIDIA GPU with 16 GB. `DEFORMER_DIR` / `DEFORMER_VERSION` pick the target directory and
-release tag (or branch). On Windows, uv picks the CUDA torch build from the driver and `triton-windows`
-is installed for torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
+release tag (or branch). Dependencies are locked in `uv.lock`; torch is 2.16 + CUDA 13.5 (the NVIDIA driver must
+support CUDA 13.5). On Windows `triton-windows` is installed for torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
 
 ## Usage
 
@@ -34,12 +34,12 @@ make start      # http://127.0.0.1:8000, opened in the browser  (make start HOST
 ```
 
 Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).
-`DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 16-bit FLAC;
+`DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 24-bit FLAC (if any stem peaks above 1.0, all stems share one gain that brings it under, reported as `gain_db`);
 `http://localhost:8000/#<id>` reopens one.
 
 Besides file upload, the page takes a YouTube link (anything yt-dlp supports): the best audio stream
 is downloaded with yt-dlp, then separated. yt-dlp, deno (its JS runtime for YouTube) and PyAV (decodes
-m4a / webm without a system ffmpeg) are installed into `.venv` from `requirements.txt`.
+m4a / webm without a system ffmpeg) are installed into `.venv` (yt-dlp is upgraded on every `make download`).
 
 ## What differs from upstream inference
 

@@ -111,7 +111,7 @@ async function poll(id) {
   if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
   if (j.status === 'separating') msg += ` ${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
   if (j.status === 'queued' && j.queue) msg += ` (대기 ${j.queue})`;
-  if (j.status === 'done') msg = `완료 · ${j.filename} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)`;
+  if (j.status === 'done') msg = `완료 · ${j.filename} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
   if (j.status === 'done') { $('#go').disabled = !ready(); buildMixer(j); }

@@ -14,6 +14,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+# Inductor's default cache is under /tmp (gone after a reboot); keep compiled kernels with the checkpoint.
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path(__file__).resolve().parent.parent / "checkpoints" / "inductor-cache"))
+
 import av
 import numpy as np
 import soundfile as sf
@@ -174,20 +177,25 @@ def run_job(job_id: str):
         stems = separate(model, wav, job["overlap"], progress)
         job.update(status="encoding", elapsed=time.time() - t0)
         mix_peak = float(wav.abs().max()) or 1.0
+        # Stems can cancel each other, so one may peak above 1.0 while the mix does not, and integer
+        # PCM cannot hold that. Then every stem gets the same gain (they still sum to the mix x gain).
+        stem_peak = float(stems.abs().max())
+        gain = 1.0 if stem_peak <= 1.0 else 1.0 / stem_peak
 
         def encode(name_sig):
-            # lossless 16-bit FLAC; libsndfile releases the GIL, so the 12 stems encode in parallel
+            # 24-bit FLAC; libsndfile releases the GIL, so the 12 stems encode in parallel
             name, sig = name_sig
-            a = sig.numpy()
+            a = sig.numpy() * gain
             rms = float(np.sqrt((a ** 2).mean()))
-            sf.write(str(d / f"{name}.flac"), np.clip(a.T, -1, 1), sr_model, format="FLAC", subtype="PCM_16")
+            sf.write(str(d / f"{name}.flac"), np.clip(a.T, -1, 1), sr_model, format="FLAC", subtype="PCM_24")
             return {"name": name, "url": f"/jobs/{job_id}/{name}.flac",
                     "rms_db": round(20 * np.log10(rms + 1e-9), 1),
                     "env": [v / mix_peak for v in envelope(a)]}
 
         with ThreadPoolExecutor(max_workers=min(12, os.cpu_count() or 4)) as ex:
             out = list(ex.map(encode, zip(model.cfg.sources, stems)))   # keeps stem order
-        job.update(status="done", stems=out, progress=1.0, encode_sec=round(time.time() - t0 - job["elapsed"], 1))
+        job.update(status="done", stems=out, progress=1.0, gain_db=round(20 * np.log10(gain), 2),
+                   encode_sec=round(time.time() - t0 - job["elapsed"], 1))
         (d / "result.json").write_text(json.dumps(job))
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()

@@ -1,0 +1,41 @@
+# Web UI around upstream DeFormer. Not a package: `python tasks.py download` runs `uv sync --locked`,
+# which installs these deps (uv.lock) into .venv, with upstream (downloaded into DeFormer/) editable.
+[project]
+name = "deformer-webui"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "deformer",
+    # torch / Triton pinned to the stack lowmem.py's compile path was measured on: torch 2.16 + CUDA 13.5
+    # (needs an NVIDIA driver for CUDA 13.5). torch comes from the PyTorch cu135 index, the rest from PyPI.
+    "torch==2.16.0",
+    "torchaudio==2.11.1",
+    "triton==3.9.0 ; sys_platform == 'linux'",
+    "triton-windows==3.9.0.post30 ; sys_platform == 'win32'",
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+    "huggingface_hub",
+    # YouTube links: yt-dlp needs a JS runtime for YouTube; the deno wheel puts one in .venv.
+    # tasks.py upgrades yt-dlp past the lock on every download (YouTube breaks old versions).
+    "yt-dlp[default]",
+    "deno",
+    # PyAV (bundled FFmpeg) decodes what libsndfile cannot (m4a, webm/opus), so no system ffmpeg is needed
+    "av",
+]
+
+[tool.uv]
+package = false
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
+[tool.uv.sources]
+deformer = { path = "DeFormer", editable = true }
+torch = { index = "pytorch-cu135" }
+
+[[tool.uv.index]]
+name = "pytorch-cu135"
+url = "https://download.pytorch.org/whl/cu135"
+explicit = true

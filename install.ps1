@@ -4,7 +4,7 @@
 #
 # Installs uv if missing, downloads the latest release (no git or make needed),
 # then runs `python tasks.py download`: upstream DeFormer at the pinned commit,
-# .venv (CUDA torch picked from the driver by uv, triton-windows, FastAPI,
+# .venv (torch 2.16 + CUDA 13.5, triton-windows, FastAPI,
 # yt-dlp + deno, PyAV) and the checksum-verified DeFormer-M checkpoint.
 # Mirrors install.sh: keep the two in sync.
 #
