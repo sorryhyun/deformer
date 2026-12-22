@@ -32,6 +32,12 @@
   .stem button.on.m { background:#c0392b; border-color:#c0392b; } .stem button.on.s { background:#d4a017; border-color:#d4a017; color:#111; }
   .stem canvas { width:100%; height:34px; display:block; cursor:pointer; }
   .stem a { color:var(--dim); text-decoration:none; text-align:center; } .stem a:hover { color:var(--fg); }
+  h2 { font-size:14px; margin:0 0 8px; }
+  #jobs { max-height:232px; overflow-y:auto; }
+  #jobs a { display:flex; gap:12px; padding:7px 8px; border-top:1px solid var(--line); color:var(--fg); text-decoration:none; }
+  #jobs a:hover { background:#23272f; } #jobs a.on { background:#23272f; box-shadow:inset 3px 0 var(--accent); }
+  #jobs .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #jobs .info { color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
   .hidden { display:none; }
 </style>
 </head>
@@ -49,6 +55,11 @@
     </div>
     <div class="bar"><div id="prog"></div></div>
     <div id="status">파일을 선택하세요.</div>
+  </div>
+
+  <div id="history" class="card hidden">
+    <h2>작업 목록</h2>
+    <div id="jobs"></div>
   </div>
 
   <div id="mixer" class="card hidden">
@@ -88,7 +99,7 @@ urlIn.onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').c
 const ready = () => !!(file || urlIn.value.trim());
 
 $('#go').onclick = async () => {
-  $('#go').disabled = true; stopAll(); $('#mixer').classList.add('hidden');
+  $('#go').disabled = true; current = null; closeMixer();
   const fd = new FormData(), url = urlIn.value.trim();
   fd.append('overlap', $('#overlap').value);
   if (url) fd.append('url', url); else fd.append('file', file);
@@ -97,15 +108,54 @@ $('#go').onclick = async () => {
   if (!r.ok) { $('#status').textContent = '에러: ' + await r.text(); $('#go').disabled = false; return; }
   const { id } = await r.json();
   history.replaceState(null, '', '#' + id);
-  poll(id);
+  openJob(id);
 };
 
 const fmt = s => { s = Math.max(0, s|0); return `${(s/60)|0}:${String(s%60).padStart(2,'0')}`; };
 
+// ---------- job list (each row links to #<id>; hashchange opens it) ----------
+let current = null, listTimer = 0, listToken = 0;
+const FINAL = ['done', 'error'];
+async function loadJobs() {
+  clearTimeout(listTimer);
+  const token = ++listToken;
+  let list;
+  try {
+    const r = await fetch('/api/jobs');
+    if (!r.ok) return;
+    list = await r.json();
+  } catch { return; }
+  if (token !== listToken) return;
+  $('#history').classList.toggle('hidden', !list.length);
+  $('#jobs').replaceChildren(...list.map(j => {
+    const a = document.createElement('a'), title = document.createElement('span'), info = document.createElement('span');
+    a.href = '#' + j.id; a.dataset.id = j.id;
+    a.onclick = () => { if (location.hash === a.hash && current !== j.id) openJob(j.id); };   // no hashchange then
+    title.className = 'title'; title.textContent = title.title = j.filename || j.id;
+    const when = new Date(j.created * 1000).toLocaleString('ko', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    const state = j.status === 'done' ? fmt(j.duration) : j.status === 'error' ? '에러' : j.status === 'queued' ? '대기 중'
+      : j.status === 'downloading' ? `다운로드 ${(100 * j.progress).toFixed(0)}%` : j.status === 'separating' ? `분리 ${(100 * j.progress).toFixed(0)}%` : '처리 중';
+    info.className = 'info'; info.textContent = `${state} · ${when}`;
+    a.append(title, info);
+    return a;
+  }));
+  markCurrent();
+  if (list.some(j => !FINAL.includes(j.status))) listTimer = setTimeout(loadJobs, 3000);
+}
+function markCurrent() { for (const a of $('#jobs').children) a.classList.toggle('on', a.dataset.id === current); }
+
+function openJob(id) {
+  current = id; closeMixer(); loadJobs(); markCurrent();
+  $('#prog').style.width = 0; $('#status').textContent = '불러오는 중…';
+  poll(id);
+}
+
 async function poll(id) {
   const r = await fetch('/api/jobs/' + id);
+  if (id !== current) return;                   // another job was opened meanwhile
   if (!r.ok) { $('#status').textContent = '작업을 찾을 수 없음'; $('#go').disabled = false; return; }
   const j = await r.json();
+  if (id !== current) return;
   $('#prog').style.width = (100 * (j.progress || 0)) + '%';
   let msg = j.status;
   if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
@@ -116,17 +166,24 @@ async function poll(id) {
   $('#status').textContent = msg;
   if (j.status === 'done') { $('#go').disabled = !ready(); buildMixer(j); }
   else if (j.status === 'error') $('#go').disabled = !ready();
-  else setTimeout(() => poll(id), 700);
+  else setTimeout(() => { if (id === current) poll(id); }, 700);
 }
 
 // ---------- mixer (Web Audio: every stem decoded up front, all started on one clock) ----------
 let ctx = null, startedAt = 0, pausedAt = 0, loadToken = 0;
 const now = () => playing ? Math.min(duration, ctx.currentTime - startedAt) : pausedAt;
 
+// drop the open job: its audio (about 1 GB decoded) and any stems still loading
+function closeMixer() {
+  stopAll(); pausedAt = 0; ++loadToken;
+  for (const t of tracks) t.gain.disconnect();
+  tracks = []; $('#mixer').classList.add('hidden');
+}
+
 async function buildMixer(j) {
-  stopAll(); pausedAt = 0;
+  closeMixer(); loadJobs();                     // the list shows it as done, too
   ctx = ctx || new AudioContext({ sampleRate: 44100 });
-  const token = ++loadToken;
+  const token = loadToken;
   const box = $('#stems'); box.innerHTML = ''; tracks = [];
   const maxDb = Math.max(...j.stems.map(s => s.rms_db));
   for (const s of j.stems) {
@@ -154,6 +211,7 @@ async function buildMixer(j) {
   const base = $('#status').textContent;
   await Promise.all(tracks.map(async t => {
     const data = await (await fetch(t.s.url)).arrayBuffer();
+    if (token !== loadToken) return;            // another job was opened: don't decode this one
     t.buffer = await ctx.decodeAudioData(data);
     if (token === loadToken) $('#play').textContent = `불러오는 중 ${++done}/${tracks.length}`;
   }));
@@ -237,8 +295,9 @@ function drawAll() {
 })();
 
 // reopen a finished job from the URL hash
-if (location.hash.length > 1) poll(location.hash.slice(1));
-addEventListener('hashchange', () => { if (location.hash.length > 1) poll(location.hash.slice(1)); });
+const openHash = () => { if (location.hash.length > 1) openJob(location.hash.slice(1)); };
+if (location.hash.length > 1) openHash(); else loadJobs();
+addEventListener('hashchange', openHash);
 </script>
 </body>
 </html>

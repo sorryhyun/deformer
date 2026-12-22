@@ -1,5 +1,6 @@
 """HTTP API and the worker's startup."""
 import json
+import os
 import threading
 
 import pytest
@@ -38,6 +39,20 @@ def test_finished_job_survives_a_restart(client, tmp_path):
     (tmp_path / "abc" / "result.json").write_text(json.dumps({"id": "abc", "status": "done"}))
     assert client.get("/api/jobs/abc").json()["status"] == "done"
     assert client.get("/api/jobs/nope").status_code == 404
+
+
+def test_job_list(client, tmp_path):
+    def result(name, text):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "result.json").write_text(text)
+        os.utime(tmp_path / name / "result.json", (100, 100))
+    result("old", json.dumps({"id": "old", "status": "done", "stems": []}))                       # no `created`: file time
+    result("older", json.dumps({"id": "older", "status": "done", "stems": [], "created": 50}))
+    result("broken", '{"id": ')
+    new = client.post("/api/separate", files={"file": ("a.wav", b"")}).json()["id"]
+    found = client.get("/api/jobs").json()
+    assert [j["id"] for j in found] == [new, "old", "older"]
+    assert found[0]["status"] == "queued" and "stems" not in found[1]
 
 
 def test_job_files_stay_inside_the_jobs_folder(server, client, tmp_path):

@@ -56,7 +56,7 @@ make start      # http://127.0.0.1:8417 (next free port if busy), opened in the 
 
 Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).
 `DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 24-bit FLAC (if any stem peaks above 1.0, all stems share one gain that brings it under, reported as `gain_db`);
-`http://localhost:8417/#<id>` reopens one.
+the page lists them, and `http://localhost:8417/#<id>` reopens one.
 
 Besides file upload, the page takes a YouTube link (anything yt-dlp supports): the best audio stream
 is downloaded with yt-dlp, then separated. yt-dlp, deno (its JS runtime for YouTube) and PyAV (decodes

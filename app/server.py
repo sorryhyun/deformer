@@ -304,7 +304,7 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5))
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
     jobs[job_id] = {"id": job_id, "filename": file.filename, "input": f"input{ext}", "model": "m",
-                    "overlap": overlap, "status": "queued", "progress": 0.0}
+                    "overlap": overlap, "status": "queued", "progress": 0.0, "created": time.time()}
     work.put(job_id)
     return {"id": job_id}
 
@@ -319,10 +319,25 @@ def api_separate_url(url: str = Form(...), overlap: float = Form(0.5)):
     job_id = uuid.uuid4().hex[:12]
     (JOBS_DIR / job_id).mkdir()
     jobs[job_id] = {"id": job_id, "filename": url, "url": url, "model": "m",
-                    "overlap": overlap, "status": "downloading", "progress": 0.0}
+                    "overlap": overlap, "status": "downloading", "progress": 0.0, "created": time.time()}
     # downloads run on their own thread so they never hold up the GPU worker
     threading.Thread(target=fetch_url, args=(job_id,), daemon=True).start()
     return {"id": job_id}
+
+
+@app.get("/api/jobs")
+def api_jobs():
+    """Every job of this run plus the finished ones on disk, newest first, without the stems."""
+    found = list(jobs.values())
+    for p in JOBS_DIR.glob("*/result.json"):
+        if p.parent.name in jobs:
+            continue
+        try:   # results written before `created` existed: the file's time
+            found.append({"created": p.stat().st_mtime, **json.loads(p.read_text())})
+        except (OSError, ValueError):   # deleted or cut short: leave it out
+            continue
+    keys = ("id", "filename", "status", "progress", "duration", "created")
+    return sorted(({k: j.get(k) for k in keys} for j in found), key=lambda j: j["created"], reverse=True)
 
 
 @app.get("/api/jobs/{job_id}")
