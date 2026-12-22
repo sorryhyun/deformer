@@ -36,8 +36,8 @@ The De-Mix linears then run as int8 GEMMs, with ConvRot (block Hadamard) rotatio
 are quantized. A 4 s segment takes about 25% less time (2.07 s to 1.55 s on an RTX 5070 Ti, with FA2 on).
 Against an fp32 pass the stems are 43.3 dB SNR with the GPTQ weights below, where the bf16 path is 44.4 dB; without the rotation int8 would be 37.2 dB.
 With the int8 group, `make download` also fetches offline GPTQ int8 weights for those linears from
-`sorryhyun/deformer-m-int8-gptq`. The repo is private for now, so the fetch needs an `hf auth login` that can
-read it; without it the weights are quantized at load. On the calibration songs the GPTQ weights reach
+[sorryhyun/deformer-m-int8-gptq](https://huggingface.co/sorryhyun/deformer-m-int8-gptq); if the fetch fails, the
+weights are quantized at load instead. On the calibration songs the GPTQ weights reach
 43.3 dB (round-to-nearest: 42.0 dB); on one held-out song, 40.0 dB (round-to-nearest: 38.4 dB).
 `DEFORMER_INT8_GPTQ=0 make start` uses round-to-nearest instead.
 The weights are CC BY-NC 4.0, as an adaptation of Meta's DeFormer-M.

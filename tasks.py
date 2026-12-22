@@ -33,8 +33,7 @@ CKPT = ROOT / "checkpoints" / "deformer_m.pt"
 DEFAULT_PORT = 8417                 # off the 8000/8080 that local dev tools probe
 PORT_TRIES = 20                     # a busy port moves start to the next one, up to PORT+19
 CKPT_SHA = "71e7349625f591af13ecfb2a6dee3411f80609be7066bb278826ef0952d6f7ae"
-# Offline int8 GPTQ weights for the De-Mix linears (the `int8` group); a private repo for now, so it needs
-# an `hf auth login` that can read it. Without them the int8 path quantizes at load (round-to-nearest).
+# Offline int8 GPTQ weights for the De-Mix linears (the `int8` group). Without them the int8 path quantizes at load (round-to-nearest).
 INT8_REPO = "sorryhyun/deformer-m-int8-gptq"
 INT8_REV = "3c3155624fd7282b056e9f3fab04c76239f88fad"
 INT8_CKPT = ROOT / "checkpoints" / "deformer_m_demix_int8_gptq.safetensors"
@@ -142,7 +141,7 @@ def fetch_int8_weights():
         run(VENV_PY, "-c", "from huggingface_hub import hf_hub_download as d; "
             f"d({INT8_REPO!r}, {INT8_CKPT.name!r}, revision={INT8_REV!r}, local_dir={str(INT8_CKPT.parent)!r})")
     except subprocess.CalledProcessError:
-        say(f"could not fetch {INT8_REPO} (private: needs `hf auth login`); int8 will quantize at load instead")
+        say(f"could not fetch {INT8_REPO} ; int8 will quantize at load instead")
         return
     if sha256(INT8_CKPT) != INT8_SHA:
         INT8_CKPT.unlink()
