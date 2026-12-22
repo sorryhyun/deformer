@@ -19,5 +19,8 @@ def server(monkeypatch, tmp_path):
     import server
     monkeypatch.setattr(server, "JOBS_DIR", tmp_path)
     monkeypatch.setattr(server, "jobs", {})
+    monkeypatch.setattr(server.youtube, "COOKIES", tmp_path / "no" / "cookies.txt")   # never the real login
+    monkeypatch.setattr(server.youtube, "_cached", None)
+    monkeypatch.setattr(server, "LOGIN_ALLOWED", True)
     monkeypatch.setattr(server, "work", queue.Queue())
     return server

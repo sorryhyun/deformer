@@ -2,6 +2,7 @@
 
 Run:  .venv/bin/python app/server.py   ->  http://localhost:8417
 """
+import asyncio
 import json
 import os
 import queue
@@ -25,16 +26,23 @@ os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path(__file__).resolve().pa
 if os.name != "nt":
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
+sys.path.insert(0, str(Path(__file__).parent))
+import logs  # noqa: E402
+
+if __name__ == "__main__":
+    logs.install()   # before the heavy imports, so their warnings reach the page's log too
+
 import av
 import numpy as np
 import soundfile as sf
 import torch
 import torchaudio
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-sys.path.insert(0, str(Path(__file__).parent))
+import folders  # noqa: E402
+import youtube  # noqa: E402
 from deformer import load_model  # noqa: E402
 from lowmem import compile_modules, make_lowmem  # noqa: E402
 
@@ -45,6 +53,7 @@ JOBS_DIR.mkdir(exist_ok=True)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT = CKPT_DIR / "deformer_m.pt"   # DeFormer-M only; `make download` fetches it
 INT8_CKPT = CKPT_DIR / "deformer_m_demix_int8_gptq.safetensors"   # offline GPTQ int8 weights (int8 group)
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 VENV_DENO = Path(sys.executable).parent / ("deno.exe" if os.name == "nt" else "deno")
 
 
@@ -74,12 +83,14 @@ def cookies_browser(setting: str, host: str) -> tuple[str, bool]:
     """
     setting = setting.strip()
     if setting.lower() == "auto":
-        return (default_browser() if host in ("127.0.0.1", "localhost", "::1") else ""), True
+        return (default_browser() if host in LOOPBACK else ""), True
     return ("" if setting.lower() in ("0", "off", "none") else setting), False
 
 
 COOKIES_BROWSER, COOKIES_AUTO = cookies_browser(os.environ.get("DEFORMER_COOKIES_BROWSER", "auto"),
                                                 os.environ.get("HOST", "127.0.0.1"))
+# A cookies.txt added on the page follows the same rule: not with DEFORMER_COOKIES_BROWSER=0, nor by default for a whole network.
+LOGIN_ALLOWED = bool(COOKIES_BROWSER) or (COOKIES_AUTO and os.environ.get("HOST", "127.0.0.1") in LOOPBACK)
 
 
 @asynccontextmanager
@@ -142,6 +153,14 @@ def is_youtube(url: str) -> bool:
     return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
 
 
+def ydl_opts() -> dict:
+    return {
+        "noplaylist": True, "quiet": True, "noprogress": True, "logger": youtube.Logger(),
+        # YouTube needs a JS runtime; `make download` installs deno into .venv/bin, which is not on PATH
+        "js_runtimes": {"deno": {"path": str(VENV_DENO)} if VENV_DENO.exists() else {}},
+    }
+
+
 def fetch_url(job_id: str):
     """Download a YouTube (or any yt-dlp supported) link's best audio stream, then queue the job."""
     import yt_dlp
@@ -155,11 +174,9 @@ def fetch_url(job_id: str):
                 job.update(progress=min(1.0, h.get("downloaded_bytes", 0) / total), eta=h.get("eta") or 0)
 
     opts = {
-        "format": "bestaudio/best", "outtmpl": str(d / "input.%(ext)s"),
-        "noplaylist": True, "extract_flat": "in_playlist",   # watch?v=…&list=… -> the video; a bare playlist is refused fast
-        "quiet": True, "no_warnings": True, "noprogress": True, "progress_hooks": [hook],
-        # YouTube needs a JS runtime; `make download` installs deno into .venv/bin, which is not on PATH
-        "js_runtimes": {"deno": {"path": str(VENV_DENO)} if VENV_DENO.exists() else {}},
+        **ydl_opts(), "format": "bestaudio/best", "outtmpl": str(d / "input.%(ext)s"),
+        "extract_flat": "in_playlist",   # watch?v=…&list=… -> the video; a bare playlist is refused fast
+        "progress_hooks": [hook],
     }
 
     def download(opts):
@@ -174,19 +191,20 @@ def fetch_url(job_id: str):
         # what was really downloaded, e.g. "opus 246 kbps"
         kbps = info.get("abr") or info.get("tbr")
         job["source"] = " ".join(filter(None, [(info.get("acodec") or "").split(".")[0], kbps and f"{kbps:.0f} kbps"]))
+        print(f"[{job_id}] downloaded {job['filename']} ({job['source']})", flush=True)
 
     try:
         # the login goes to YouTube links only, never to whatever other site a link points at
-        if COOKIES_BROWSER and is_youtube(job["url"]):
-            browser, _, profile = COOKIES_BROWSER.partition(":")
+        via, login = youtube.login(COOKIES_BROWSER) if LOGIN_ALLOWED and is_youtube(job["url"]) else ("", {})
+        if via:
             try:
-                download({**opts, "cookiesfrombrowser": (browser.lower(), profile or None, None, None)})
+                download({**opts, **login})
             except yt_dlp.utils.YoutubeDLError as e:  # unreadable cookies, or YouTube refuses the signed-in request
-                print(f"YouTube download with the {browser} login failed ({e}); retrying without it", flush=True)
+                print(f"YouTube download with the {via} login failed ({e}); retrying without it", flush=True)
                 for p in d.glob("input.*"):
                     p.unlink()
                 download(opts)
-                if not COOKIES_AUTO:   # the user asked for this login, so say on the page that it was not used
+                if via == "cookies.txt" or not COOKIES_AUTO:   # the user asked for this login, so say on the page that it was not used
                     job["source"] += " (로그인 실패, 비로그인으로 받음)"
         else:
             download(opts)
@@ -233,6 +251,7 @@ def envelope(x: np.ndarray, bins: int = 600) -> list:
 def run_job(job_id: str):
     job = jobs[job_id]
     d = JOBS_DIR / job_id
+    print(f"[{job_id}] start: {job['filename']} (overlap {job['overlap']})", flush=True)
     try:
         if _model is None:
             job.update(status="loading + compiling model (~1 min)")
@@ -275,6 +294,7 @@ def run_job(job_id: str):
         job.update(status="done", stems=out, progress=1.0, gain_db=round(20 * np.log10(gain), 2),
                    encode_sec=round(time.time() - t0 - job["elapsed"], 1))
         (d / "result.json").write_text(json.dumps(job))
+        print(f"[{job_id}] done: separated in {job['elapsed']:.1f}s, encoded in {job['encode_sec']}s", flush=True)
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         job.update(status="error", error=f"{type(e).__name__}: {e}")
@@ -293,18 +313,54 @@ def worker():
         run_job(work.get())
 
 
-@app.post("/api/separate")
-async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5)):
-    if not 0 <= overlap < 0.95:
-        raise HTTPException(400, "overlap must be in [0, 0.95)")
+def local_only(request: Request):
+    """Logs, local files and cookies are for the machine running the server, even with HOST=0.0.0.0.
+    The Host / Origin checks keep other websites open in the same browser out."""
+    origin = request.headers.get("origin")
+    if (request.client is None or request.client.host not in LOOPBACK or request.url.hostname not in LOOPBACK
+            or (origin and urlsplit(origin).hostname not in LOOPBACK)):
+        raise HTTPException(403, "서버가 실행 중인 PC에서만 사용할 수 있습니다")
+
+
+def new_job(filename: str, overlap: float, **fields) -> tuple[str, Path]:
     job_id = uuid.uuid4().hex[:12]
     d = JOBS_DIR / job_id
     d.mkdir()
+    jobs[job_id] = {"id": job_id, "filename": filename, "model": "m", "overlap": overlap,
+                    "status": "queued", "progress": 0.0, "created": time.time(), **fields}
+    return job_id, d
+
+
+def check_overlap(overlap: float):
+    if not 0 <= overlap < 0.95:
+        raise HTTPException(400, "overlap must be in [0, 0.95)")
+
+
+@app.post("/api/separate")
+async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5)):
+    check_overlap(overlap)
     ext = Path(file.filename or "x.wav").suffix.lower() or ".wav"
+    job_id, d = new_job(file.filename, overlap, input=f"input{ext}")
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
-    jobs[job_id] = {"id": job_id, "filename": file.filename, "input": f"input{ext}", "model": "m",
-                    "overlap": overlap, "status": "queued", "progress": 0.0, "created": time.time()}
+    work.put(job_id)
+    return {"id": job_id}
+
+
+@app.post("/api/separate_local", dependencies=[Depends(local_only)])
+def api_separate_local(path: str = Form(...), overlap: float = Form(0.5)):
+    check_overlap(overlap)
+    src = Path(path)
+    ext = src.suffix.lower()
+    if ext not in folders.AUDIO_EXT or not src.is_file():
+        raise HTTPException(400, "파일을 찾을 수 없습니다")
+    job_id, d = new_job(src.name, overlap, input=f"input{ext}")
+    try:
+        shutil.copyfile(src, d / f"input{ext}")
+    except OSError as e:   # e.g. still being written by another program
+        del jobs[job_id]
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(400, f"파일을 읽을 수 없습니다: {e.strerror}") from e
     work.put(job_id)
     return {"id": job_id}
 
@@ -312,17 +368,99 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5))
 @app.post("/api/separate_url")
 def api_separate_url(url: str = Form(...), overlap: float = Form(0.5)):
     url = url.strip()
-    if not 0 <= overlap < 0.95:
-        raise HTTPException(400, "overlap must be in [0, 0.95)")
+    check_overlap(overlap)
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "http(s) 링크만 지원합니다")
-    job_id = uuid.uuid4().hex[:12]
-    (JOBS_DIR / job_id).mkdir()
-    jobs[job_id] = {"id": job_id, "filename": url, "url": url, "model": "m",
-                    "overlap": overlap, "status": "downloading", "progress": 0.0, "created": time.time()}
+    job_id, _ = new_job(url, overlap, url=url, status="downloading")
     # downloads run on their own thread so they never hold up the GPU worker
     threading.Thread(target=fetch_url, args=(job_id,), daemon=True).start()
     return {"id": job_id}
+
+
+def sse(gen) -> StreamingResponse:
+    """Server-sent events from an async generator of JSON-able values; None is sent as a keep-alive comment."""
+    async def body():
+        async for x in gen:
+            yield ": ping\n\n" if x is None else f"data: {json.dumps(x)}\n\n"
+    return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/jobs/events")
+async def api_job_events(request: Request):
+    """All jobs of this run, without the stems, each time any of them changes."""
+    async def gen():
+        last, idle = None, 0
+        while not await request.is_disconnected():
+            cur = [{**{k: v for k, v in dict(j).items() if k != "stems"}, "queue": work.qsize()} for j in list(jobs.values())]
+            if cur != last:
+                yield cur
+                last, idle = cur, 0
+            idle += 1
+            if idle % 50 == 0:
+                yield None
+            await asyncio.sleep(0.2)
+    return sse(gen())
+
+
+@app.get("/api/logs", dependencies=[Depends(local_only)])
+async def api_logs(request: Request):
+    async def gen():
+        pos, idle = 0, 0
+        while not await request.is_disconnected():
+            pos, lines = logs.since(pos)
+            if lines:
+                yield lines
+            idle = 0 if lines else idle + 1
+            if idle and idle % 50 == 0:
+                yield None
+            await asyncio.sleep(0.3)
+    return sse(gen())
+
+
+@app.get("/api/folders", dependencies=[Depends(local_only)])
+def api_folders():
+    return folders.defaults()
+
+
+@app.get("/api/folders/events", dependencies=[Depends(local_only)])
+async def api_folder_events(path: str, request: Request):
+    folder = Path(path)
+
+    async def gen():
+        try:
+            if not folder.is_absolute() or not folder.is_dir():
+                raise FileNotFoundError("폴더를 찾을 수 없습니다")
+            async for files in folders.changes(folder):
+                if await request.is_disconnected():
+                    return
+                yield None if files is None else {"files": files}
+        except OSError as e:
+            yield {"error": e.strerror or str(e)}
+    return sse(gen())
+
+
+def youtube_status(refresh: bool = False) -> dict:
+    return youtube.status(COOKIES_BROWSER, ydl_opts(), refresh) if LOGIN_ALLOWED else {"state": "off", "via": ""}
+
+
+@app.get("/api/youtube", dependencies=[Depends(local_only)])
+def api_youtube(refresh: bool = False):
+    return {**youtube_status(refresh), "file": youtube.COOKIES.exists()}
+
+
+@app.post("/api/youtube/cookies", dependencies=[Depends(local_only)])
+def api_youtube_cookies(file: UploadFile = File(...)):
+    try:
+        youtube.save_cookies(file.file.read(4 << 20).decode("utf-8-sig", errors="replace"))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return api_youtube()
+
+
+@app.delete("/api/youtube/cookies", dependencies=[Depends(local_only)])
+def api_youtube_delete_cookies():
+    youtube.delete_cookies()
+    return api_youtube()
 
 
 @app.get("/api/jobs")
@@ -362,4 +500,6 @@ app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8417)))
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8417)),
+                access_log=False,              # would flood the page's log
+                timeout_graceful_shutdown=2)   # event streams stay open: do not wait for them on Ctrl+C

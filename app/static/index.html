@@ -38,19 +38,72 @@
   #jobs a:hover { background:#23272f; } #jobs a.on { background:#23272f; box-shadow:inset 3px 0 var(--accent); }
   #jobs .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #jobs .info { color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
-  .hidden { display:none; }
+  header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; position:relative; }
+  .small { padding:3px 9px; font-size:12px; color:var(--dim); cursor:pointer; white-space:nowrap; }
+  .small:hover { color:var(--fg); }
+  .pop { position:absolute; right:0; top:calc(100% + 6px); z-index:10; background:var(--panel); border:1px solid var(--line);
+         border-radius:10px; padding:12px; box-shadow:0 10px 30px #0009; }
+  #logPop { top:32px; width:min(640px, 100%); }
+  #logText { height:300px; overflow:auto; margin:8px 0 0; font:12px/1.5 ui-monospace, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere; color:#c3c8d0; }
+  .head { display:flex; justify-content:space-between; align-items:center; }
+  .yt { position:relative; }
+  #ytPop { width:340px; max-width:85vw; }
+  #ytPop p { margin:0 0 10px; color:var(--dim); font-size:13px; } #ytPop p b { color:var(--fg); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#6b717c; margin-right:6px; }
+  .dot.ok { background:#3ecf7a; } .dot.warn { background:#e0b03a; } .dot.bad { background:#e05a4a; }
+  #dir { width:130px; } #localFile { flex:1; min-width:0; }
+  #dirPath { flex:1; min-width:0; background:#23272f; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
+  #watch { font-size:12px; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg label { cursor:pointer; } .seg input { position:absolute; opacity:0; pointer-events:none; }
+  .seg span { display:block; padding:6px 14px; background:#23272f; color:var(--dim); }
+  .seg label + label span { border-left:1px solid var(--line); }
+  .seg input:checked + span { background:#34445f; color:var(--fg); }
+  .seg input:focus-visible + span { outline:2px solid var(--accent); outline-offset:-2px; }
+  @media (max-width:640px) { .url { flex-wrap:wrap; } }
+  .hidden { display:none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1>DeFormer</h1>
+  <header>
+    <h1>DeFormer</h1>
+    <button id="logBtn" class="small" aria-expanded="false">로그</button>
+    <div id="logPop" class="pop hidden">
+      <div class="head"><b>서버 로그</b><button id="logClose" class="small" title="닫기 (Esc)">✕</button></div>
+      <pre id="logText"></pre>
+    </div>
+  </header>
   <p class="sub">DeFormer-M · 스테레오 음원을 12개 악기 stem으로 분리 (drums · bass · vocals · piano · ac_guitar · e_guitar · wind · pitched_perc · keys · sitar · sfx · strings)</p>
 
   <div class="card">
     <div id="drop">오디오 파일을 드래그하거나 클릭해서 선택 (wav / mp3 / flac / m4a …)<input id="file" type="file" accept="audio/*,video/*" hidden></div>
-    <div class="url"><span>또는 YouTube 링크</span><input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" spellcheck="false"></div>
+    <div class="url"><span>또는 YouTube 링크</span><input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" spellcheck="false">
+      <div id="yt" class="yt hidden">
+        <button id="ytBtn" class="small" aria-expanded="false"><i class="dot"></i><span>확인 중…</span></button>
+        <div id="ytPop" class="pop hidden">
+          <p id="ytMsg"></p>
+          <p>브라우저 로그인을 못 읽으면 YouTube에 로그인한 브라우저에서 확장 프로그램 등으로 <b>cookies.txt</b>(Netscape 형식)를 내보내 등록하세요. youtube.com 쿠키만 이 PC의 프로젝트 폴더에 저장됩니다. 시크릿 창에서 로그인해 내보낸 뒤 그 창을 닫으면 쿠키가 오래 유지됩니다.</p>
+          <button id="ytAdd" class="small">cookies.txt 등록</button>
+          <button id="ytCheck" class="small">다시 확인</button>
+          <button id="ytDel" class="small">쿠키 삭제</button>
+          <input id="ytFile" type="file" accept=".txt,text/plain" hidden>
+        </div>
+      </div>
+    </div>
+    <div id="local" class="url hidden">
+      <span>또는 로컬 폴더</span>
+      <select id="dir" aria-label="폴더"></select>
+      <select id="localFile" aria-label="폴더 안의 파일"></select>
+      <input id="dirPath" class="hidden" placeholder="폴더 경로 입력 후 Enter (예: D:\Music)" spellcheck="false">
+      <span id="watch"><i class="dot"></i><span></span></span>
+    </div>
     <div class="row">
-      <label>overlap <select id="overlap"><option value="0">0 (가장 빠름)</option><option value="0.25">0.25</option><option value="0.5" selected>0.5 (원본 기본값)</option></select></label>
+      <div class="seg" id="quality" role="radiogroup" aria-label="속도와 품질">
+        <label title="overlap 0 · 가장 빠름"><input type="radio" name="overlap" value="0"><span>고속</span></label>
+        <label title="overlap 0.25"><input type="radio" name="overlap" value="0.25"><span>균형</span></label>
+        <label title="overlap 0.5 · 원본 기본값, 가장 느림"><input type="radio" name="overlap" value="0.5" checked><span>고품질</span></label>
+      </div>
       <button id="go" class="primary" disabled>분리 시작</button>
     </div>
     <div class="bar"><div id="prog"></div></div>
@@ -74,7 +127,7 @@
 
 <script>
 const $ = s => document.querySelector(s);
-let file = null, tracks = [], duration = 0, playing = false;
+let file = null, local = null, tracks = [], duration = 0, playing = false;
 
 // ---------- upload ----------
 const drop = $('#drop'), input = $('#file'), urlIn = $('#url');
@@ -84,48 +137,54 @@ input.onchange = () => pick(input.files[0]);
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); pick(e.dataTransfer.files[0]); };
-function pick(f) {
-  if (!f) return; file = f; urlIn.value = '';
-  drop.firstChild.textContent = '🎵 ' + f.name; $('#go').disabled = false; $('#status').textContent = '준비됨.';
+// three sources (upload, link, local file): choosing one clears the others; the button sends whichever is set
+function choose(kind, value) {
+  file = kind === 'file' ? value : null;
+  local = kind === 'local' ? value : null;
+  if (kind !== 'file') input.value = '';
+  if (kind !== 'url') urlIn.value = '';
+  if (kind !== 'local') $('#localFile').value = '';
+  drop.firstChild.textContent = file ? '🎵 ' + file.name : DROP_HINT;
+  $('#go').disabled = !ready();
+  $('#status').textContent = !ready() ? '파일을 선택하세요.' : kind === 'url' ? '준비됨 (링크).' : kind === 'local' ? '준비됨 (로컬 파일).' : '준비됨.';
 }
-// a link replaces the picked file (and vice versa); the button sends whichever is set
-urlIn.oninput = () => {
-  const u = urlIn.value.trim();
-  if (u) { file = null; input.value = ''; drop.firstChild.textContent = DROP_HINT; }
-  $('#go').disabled = !u && !file;
-  $('#status').textContent = u ? '준비됨 (링크).' : (file ? '준비됨.' : '파일을 선택하세요.');
-};
+function pick(f) { if (f) choose('file', f); }
+urlIn.oninput = () => choose('url');
 urlIn.onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); };
-const ready = () => !!(file || urlIn.value.trim());
+const ready = () => !!(file || local || urlIn.value.trim());
 
 $('#go').onclick = async () => {
   $('#go').disabled = true; current = null; closeMixer();
   const fd = new FormData(), url = urlIn.value.trim();
-  fd.append('overlap', $('#overlap').value);
-  if (url) fd.append('url', url); else fd.append('file', file);
-  $('#status').textContent = url ? '요청 중…' : '업로드 중…';
-  const r = await fetch(url ? '/api/separate_url' : '/api/separate', { method: 'POST', body: fd });
-  if (!r.ok) { $('#status').textContent = '에러: ' + await r.text(); $('#go').disabled = false; return; }
-  const { id } = await r.json();
-  history.replaceState(null, '', '#' + id);
-  openJob(id);
+  fd.append('overlap', $('#quality input:checked').value);
+  if (url) fd.append('url', url); else if (local) fd.append('path', local); else fd.append('file', file);
+  $('#status').textContent = url || local ? '요청 중…' : '업로드 중…';
+  try {
+    const r = await fetch(url ? '/api/separate_url' : local ? '/api/separate_local' : '/api/separate', { method: 'POST', body: fd });
+    if (!r.ok) throw new Error(await errText(r));
+    const { id } = await r.json();
+    history.replaceState(null, '', '#' + id);
+    openJob(id);
+  } catch (e) { $('#status').textContent = '에러: ' + e.message; $('#go').disabled = !ready(); }
 };
 
 const fmt = s => { s = Math.max(0, s|0); return `${(s/60)|0}:${String(s%60).padStart(2,'0')}`; };
 
+async function errText(r) { const t = await r.text(); try { const d = JSON.parse(t).detail; return typeof d === 'string' ? d : t; } catch { return t; } }
+
 // ---------- job list (each row links to #<id>; hashchange opens it) ----------
-let current = null, listTimer = 0, listToken = 0;
+let current = null, listToken = 0, list = [], shown = null;   // shown: status on screen for the current job
 const FINAL = ['done', 'error'];
 async function loadJobs() {
-  clearTimeout(listTimer);
   const token = ++listToken;
-  let list;
   try {
     const r = await fetch('/api/jobs');
     if (!r.ok) return;
-    list = await r.json();
-  } catch { return; }
-  if (token !== listToken) return;
+    const found = await r.json();
+    if (token === listToken) { list = found; drawJobs(); }
+  } catch { /* the event stream reloads the list once the server is back */ }
+}
+function drawJobs() {
   $('#history').classList.toggle('hidden', !list.length);
   $('#jobs').replaceChildren(...list.map(j => {
     const a = document.createElement('a'), title = document.createElement('span'), info = document.createElement('span');
@@ -140,22 +199,28 @@ async function loadJobs() {
     return a;
   }));
   markCurrent();
-  if (list.some(j => !FINAL.includes(j.status))) listTimer = setTimeout(loadJobs, 3000);
 }
 function markCurrent() { for (const a of $('#jobs').children) a.classList.toggle('on', a.dataset.id === current); }
 
 function openJob(id) {
-  current = id; closeMixer(); loadJobs(); markCurrent();
+  current = id; shown = null; closeMixer(); loadJobs(); markCurrent();
   $('#prog').style.width = 0; $('#status').textContent = '불러오는 중…';
-  poll(id);
+  loadJob(id);
 }
 
-async function poll(id) {
-  const r = await fetch('/api/jobs/' + id);
-  if (id !== current) return;                   // another job was opened meanwhile
-  if (!r.ok) { $('#status').textContent = '작업을 찾을 수 없음'; $('#go').disabled = false; return; }
-  const j = await r.json();
-  if (id !== current) return;
+// fetch one job in full (with the stems when it is done)
+async function loadJob(id) {
+  let r, j;
+  try { r = await fetch('/api/jobs/' + id); j = r.ok && await r.json(); } catch { return; }   // offline: retried on reconnect
+  if (id !== current || FINAL.includes(shown)) return;      // another job was opened, or this one is already up
+  if (!j) { shown = 'error'; $('#status').textContent = '작업을 찾을 수 없음'; $('#go').disabled = !ready(); return; }
+  showJob(j);
+  if (FINAL.includes(j.status)) $('#go').disabled = !ready();
+  if (j.status === 'done') buildMixer(j);
+}
+
+function showJob(j) {
+  shown = j.status;
   $('#prog').style.width = (100 * (j.progress || 0)) + '%';
   let msg = j.status;
   if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
@@ -164,10 +229,139 @@ async function poll(id) {
   if (j.status === 'done') msg = `완료 · ${j.filename}${j.source ? ` · ${j.source}` : ''} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
-  if (j.status === 'done') { $('#go').disabled = !ready(); buildMixer(j); }
-  else if (j.status === 'error') $('#go').disabled = !ready();
-  else setTimeout(() => { if (id === current) poll(id); }, 700);
 }
+
+// the server pushes every job of its run whenever one changes; EventSource reconnects by itself
+const jobEvents = new EventSource('/api/jobs/events');
+jobEvents.onerror = () => { if (current && !FINAL.includes(shown)) $('#status').textContent = '서버 연결이 끊김 · 다시 연결하는 중…'; };
+jobEvents.onmessage = e => {
+  const live = new Map(JSON.parse(e.data).map(j => [j.id, j]));
+  if ([...live.keys()].some(id => !list.some(j => j.id === id))) loadJobs();
+  list = list.map(j => ({ ...j, ...live.get(j.id) })); drawJobs();
+  if (!current || FINAL.includes(shown)) return;
+  const j = live.get(current);
+  if (!j || FINAL.includes(j.status)) loadJob(current); else showJob(j);
+};
+
+// ---------- popups ----------
+function popup(btn, pop, onToggle = () => {}) {
+  const set = open => {
+    if (open !== pop.classList.contains('hidden')) return;
+    pop.classList.toggle('hidden', !open); btn.setAttribute('aria-expanded', open); onToggle(open);
+  };
+  btn.onclick = () => set(pop.classList.contains('hidden'));
+  addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
+  return set;
+}
+let logEvents = null;
+const setLog = popup($('#logBtn'), $('#logPop'), open => {
+  if (logEvents) { logEvents.close(); logEvents = null; }
+  if (!open) return;
+  const box = $('#logText');
+  logEvents = new EventSource('/api/logs');
+  logEvents.onopen = () => { box.textContent = ''; };   // each connection starts with the whole buffer
+  logEvents.onerror = () => { box.append('\n(서버 연결 끊김)\n'); };
+  logEvents.onmessage = e => {
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+    box.append(JSON.parse(e.data).join('\n') + '\n');
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  };
+});
+$('#logClose').onclick = () => setLog(false);
+
+// ---------- YouTube login ----------
+const setYt = popup($('#ytBtn'), $('#ytPop'));
+addEventListener('pointerdown', e => { if (!$('#yt').contains(e.target)) setYt(false); });
+const YT = {   // state: [dot, label, explanation]
+  off:        ['', '로그인 사용 안 함', '서버 설정(DEFORMER_COOKIES_BROWSER 또는 HOST)으로 YouTube 로그인이 꺼져 있습니다.'],
+  none:       ['', '로그인 안 됨 · 256k 불가', '로그인 정보가 없어 일반 음질로 받습니다.'],
+  unreadable: ['bad', '로그인 못 읽음 · 256k 불가', '브라우저의 쿠키를 읽지 못해 일반 음질로 받습니다. Windows의 Chrome / Edge는 쿠키 암호화 때문에 대개 읽을 수 없습니다.'],
+  signed_out: ['bad', '로그인 안 됨 · 256k 불가', 'YouTube에 로그인되어 있지 않거나 로그인이 만료됐습니다.'],
+  basic:      ['warn', '로그인됨 · 256k 불가', '로그인은 됐지만 테스트 영상에 256k 포맷이 없습니다. Premium 계정이 아니면 정상입니다.'],
+  aac256:     ['ok', '로그인됨 · AAC 256k', '테스트 영상에서 256k AAC(141)만 확인됐고 256k opus(774)는 없습니다.'],
+  opus256:    ['ok', '로그인됨 · opus 256k', '테스트 영상에서 256k opus(774)를 확인했습니다. 영상에 따라 없을 수 있고, 실제로 받은 포맷은 완료 메시지에 표시됩니다.'],
+  error:      ['bad', '확인 실패', 'YouTube에 확인하지 못했습니다.'],
+};
+async function youtube(path = '', opts = {}) {
+  const show = (dot, label, msg) => { $('#ytBtn .dot').className = 'dot ' + dot; $('#ytBtn span').textContent = label; $('#ytMsg').textContent = msg; };
+  show('', '확인 중…', 'YouTube에 확인하는 중…');
+  try {
+    const r = await fetch('/api/youtube' + path, opts);
+    if (r.status === 403) return $('#yt').classList.add('hidden');   // opened from another machine
+    $('#yt').classList.remove('hidden');
+    if (!r.ok) throw new Error(await errText(r));
+    const s = await r.json(), [dot, label, msg] = YT[s.state];
+    show(dot, label, msg + (s.via ? ` (로그인 출처: ${s.via})` : '') + (s.state === 'error' ? ` ${s.error}` : ''));
+    $('#ytCheck').disabled = !s.via; $('#ytDel').disabled = !s.file; $('#ytAdd').disabled = s.state === 'off';
+  } catch (e) { show('bad', '확인 실패', e.message); }
+}
+$('#ytAdd').onclick = () => $('#ytFile').click();
+$('#ytFile').onchange = e => {
+  if (!e.target.files[0]) return;
+  const fd = new FormData(); fd.append('file', e.target.files[0]); e.target.value = '';
+  youtube('/cookies', { method: 'POST', body: fd });
+};
+$('#ytCheck').onclick = () => youtube('?refresh=true');
+$('#ytDel').onclick = () => youtube('/cookies', { method: 'DELETE' });
+
+// ---------- local folder (the server pushes a new list as soon as the folder changes) ----------
+const dirSel = $('#dir'), fileSel = $('#localFile'), dirPath = $('#dirPath');
+const ADD = '+', stored = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+let folderEvents = null, known = null, defaultDirs = [];
+const size = b => b < 1e6 ? `${Math.ceil(b/1e3)} KB` : `${(b/1e6).toFixed(1)} MB`;
+function watchState(dot, text) { $('#watch .dot').className = 'dot ' + dot; $('#watch span').textContent = text; }
+
+function fillDirs(current) {
+  const extra = (stored('dirs') || []).map(p => ({ label: p.split(/[\\/]/).filter(Boolean).pop() || p, path: p }));
+  dirSel.replaceChildren(...[...defaultDirs, ...extra].map(d => { const o = new Option(d.label, d.path); o.title = d.path; return o; }), new Option('폴더 추가…', ADD));
+  if ([...dirSel.options].some(o => o.value === current)) dirSel.value = current; else dirSel.selectedIndex = 0;
+  dirSel.onchange();
+}
+function fillFiles(files) {
+  const fresh = known ? files.filter(f => !known.has(f.path)) : [];
+  known = new Set(files.map(f => f.path));
+  if (local && !known.has(local)) choose();   // the chosen file was removed
+  const head = new Option(files.length ? '파일 선택…' : '오디오 파일 없음', '');
+  fileSel.replaceChildren(head, ...files.map(f => new Option(`${f.name}  (${size(f.size)} · ${new Date(f.mtime * 1000).toLocaleString('ko', { dateStyle: 'short', timeStyle: 'short' })})`, f.path)));
+  fileSel.value = local || '';
+  watchState('ok', fresh.length ? `새 파일 ${fresh.length}개 감지됨` : `실시간 감지 중 · ${files.length}개`);
+}
+function watchFolder() {
+  if (folderEvents) { folderEvents.close(); folderEvents = null; }
+  const path = dirSel.value;
+  if (!path || path === ADD || document.hidden) return;   // hidden tabs release their connection and rescan when shown
+  const es = folderEvents = new EventSource('/api/folders/events?path=' + encodeURIComponent(path));
+  es.onerror = () => watchState('bad', '감지 끊김 · 재연결 중');
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if (d.error) { es.close(); fillFiles([]); watchState('bad', d.error); } else fillFiles(d.files);
+  };
+}
+dirSel.onchange = () => {
+  const adding = dirSel.value === ADD;
+  dirPath.classList.toggle('hidden', !adding); fileSel.classList.toggle('hidden', adding);
+  if (local) choose();
+  known = null; fileSel.replaceChildren(new Option('불러오는 중…', '')); watchState('', '');
+  if (adding) dirPath.focus(); else localStorage.setItem('dir', JSON.stringify(dirSel.value));
+  watchFolder();
+};
+dirPath.onkeydown = e => {
+  const p = dirPath.value.trim().replace(/^"|"$/g, '');
+  if (e.key !== 'Enter' || !p) return;
+  if (!defaultDirs.some(d => d.path === p)) localStorage.setItem('dirs', JSON.stringify([...new Set([...(stored('dirs') || []), p])]));
+  dirPath.value = ''; fillDirs(p);
+};
+fileSel.onchange = () => choose('local', fileSel.value || null);
+document.addEventListener('visibilitychange', watchFolder);
+
+(async () => {
+  youtube();
+  const r = await fetch('/api/folders');
+  if (!r.ok) { $('#logBtn').classList.add('hidden'); return; }   // opened from another machine: no logs or local files
+  defaultDirs = await r.json();
+  $('#local').classList.remove('hidden');
+  fillDirs(stored('dir'));
+})();
 
 // ---------- mixer (Web Audio: every stem decoded up front, all started on one clock) ----------
 let ctx = null, startedAt = 0, pausedAt = 0, loadToken = 0;

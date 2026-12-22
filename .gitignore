@@ -4,5 +4,6 @@ __pycache__/
 checkpoints/
 jobs/
 outputs/
+cookies.txt
 # upstream code: cloned separately (see README)
 DeFormer/

@@ -68,7 +68,12 @@ used for YouTube links only; the server prints which browser at startup). If tha
 out. The page shows the codec and bitrate it got. `DEFORMER_COOKIES_BROWSER=0 make start` turns this off, and
 `DEFORMER_COOKIES_BROWSER="chrome:Profile 1"` (or `firefox`, ...) picks another browser or profile. With
 `HOST=0.0.0.0` it is off unless you set a browser, since everyone who can reach the server would use your login.
+The badge next to the link field shows whether that login works and gets 256k. Chrome and Edge cookies usually
+cannot be read on Windows; export a `cookies.txt` and add it from the badge instead (it takes precedence).
 yt-dlp warns that using an account carries some risk of YouTube restricting it.
+
+On the machine running the server, the page can also pick files from a local folder (the list updates as files
+appear) and show the server log (top right).
 
 `make test` runs the tests in `tests/` (a few seconds, CPU only, no checkpoint needed).
 

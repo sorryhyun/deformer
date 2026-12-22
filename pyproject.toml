@@ -24,6 +24,7 @@ dependencies = [
     "secretstorage ; sys_platform == 'linux'",
     # PyAV (bundled FFmpeg) decodes what libsndfile cannot (m4a, webm/opus), so no system ffmpeg is needed
     "av",
+    "watchfiles>=1.3.0",
 ]
 
 # Optional (`DEFORMER_FA2=1 make download`): FlashAttention with fp16 accumulation for RTX 50-series
