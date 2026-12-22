@@ -3,6 +3,7 @@
 The released forward decodes all 12 slots in one batch (sized for 80 GB GPUs).
 Results are identical; only peak memory changes.
 """
+import inspect
 import os
 import types
 from pathlib import Path
@@ -105,12 +106,17 @@ def _forward_lowmem(self, mix: torch.Tensor, additivity_mask=None):
     return self._istft(stems_spec, B)[..., :L]
 
 
+# Keyword arguments of flash_attn_f16in_func beyond s_acc: enable_fa2 sets out_dtype on a wheel that takes it.
+FA2_KW = {}
+
+
 class FA2JointAttention(JointAttention):
     """JointAttention on flash-attention-fp16's fp16 forward (the optional `fa2-sm120` group).
 
     Same math as upstream with Q, K, V kept in FlashAttention's [B, L, H, D] layout, so the qkv
     view needs no permute. Q, K and V go in as fp16 (the cast of Q and K fuses into the norm + RoPE
-    kernel under torch.compile), QK^T and PV are accumulated in fp16, O comes back in bf16.
+    kernel under torch.compile), QK^T and PV are accumulated in fp16, O comes back in BODY_DTYPE (in
+    bf16 from a wheel older than 261222).
     """
 
     def forward(self, x: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
@@ -122,7 +128,7 @@ class FA2JointAttention(JointAttention):
         cos, sin = cos[:, None], sin[:, None]                  # [L, 1, head_dim]
         q = self.rope.rotate(self.q_norm(q), cos, sin)
         k = self.rope.rotate(self.k_norm(k), cos, sin)
-        o = flash_attn_f16in_func(q, k, v, s_acc=1)            # [B, L, H, head_dim], bf16
+        o = flash_attn_f16in_func(q, k, v, s_acc=1, **FA2_KW)  # [B, L, H, head_dim]
         return self.out(o.reshape(B, L, C))
 
 
@@ -138,13 +144,15 @@ def enable_fa2(model) -> bool:
         return False
     os.environ.setdefault("FLASH_ATTN_FP16ACC_FWD64", "1")     # the wheel reads it at import
     try:
-        from flash_attn import flash_attn_f16in_takes
+        from flash_attn import flash_attn_f16in_func, flash_attn_f16in_takes
     except ImportError:
         return False
     probe = torch.empty(1, 1, 1, 64, device="cuda", dtype=torch.float16)
     with torch.no_grad():
         if not flash_attn_f16in_takes(probe, probe, probe):    # a wheel older than 261221
             return False
+    if "out_dtype" in inspect.signature(flash_attn_f16in_func).parameters:
+        FA2_KW["out_dtype"] = BODY_DTYPE
     n = 0
     for m in model.modules():
         if type(m) is JointAttention and m.head_dim == 64:
