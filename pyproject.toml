@@ -30,6 +30,8 @@ dependencies = [
 # cards (sm_120) on Linux, from sorryhyun/flash-attention-fp16. app/lowmem.py puts the head-dim-64
 # attentions on it when it is installed and the card is sm_120; anything else keeps SDPA.
 [dependency-groups]
+# `make test`; not named `dev`, which uv installs by default
+test = ["pytest", "httpx2"]   # httpx2: starlette's TestClient
 fa2-sm120 = [
     "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261221/flash_attn-2.8.3+sm120.261221-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
@@ -42,6 +44,9 @@ int8 = [
     "comfy-kitchen @ https://github.com/sorryhyun/comfy-kitchen/releases/download/v0.2.43-anima.3/comfy_kitchen-0.2.43%2Banima.3-cp312-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "comfy-kitchen @ https://github.com/sorryhyun/comfy-kitchen/releases/download/v0.2.43-anima.3/comfy_kitchen-0.2.43%2Banima.3-cp312-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]   # not DeFormer/tests
 
 [tool.uv]
 package = false

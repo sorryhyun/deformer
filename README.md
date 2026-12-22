@@ -68,6 +68,8 @@ out. The page shows the codec and bitrate it got. `DEFORMER_COOKIES_BROWSER=0 ma
 `HOST=0.0.0.0` it is off unless you set a browser, since everyone who can reach the server would use your login.
 yt-dlp warns that using an account carries some risk of YouTube restricting it.
 
+`make test` runs the tests in `tests/` (a few seconds, CPU only, no checkpoint needed).
+
 ## What differs from upstream inference
 
 - `app/lowmem.py`: the released forward decodes all 12 slots at once and runs each De-Mix layer

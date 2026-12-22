@@ -3,6 +3,7 @@
 # (HOST=0.0.0.0 PORT=9000 OPEN=0 DEFORMER_COMPILE=0) are exported as env vars.
 #
 #   make download   upstream DeFormer (pinned) + .venv + sha256-verified checkpoint
+#   make test       tests/ (pytest, CPU only): make test ARGS='-k url'
 #   make start      web UI on http://127.0.0.1:8417 (next free port if busy), opened in the browser
 
 .DEFAULT_GOAL := help

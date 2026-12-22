@@ -13,6 +13,7 @@ import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -64,21 +65,33 @@ def default_browser() -> str:
     return next((b for b in known if b in name.lower()), "")
 
 
-# BROWSER[:PROFILE] whose YouTube login yt-dlp uses (e.g. chrome, chrome:Default, firefox), 0 for none.
-# YouTube serves the ~256 kbps audio (itags 141 / 774) only to a signed-in Premium account.
-# Unset: the default browser, but only while the server listens on this machine alone, since everyone who
-# can reach it downloads with that login.
-COOKIES_BROWSER = os.environ.get("DEFORMER_COOKIES_BROWSER", "auto").strip()
-COOKIES_AUTO = COOKIES_BROWSER.lower() == "auto"
-if COOKIES_AUTO:
-    local = os.environ.get("HOST", "127.0.0.1") in ("127.0.0.1", "localhost", "::1")
-    COOKIES_BROWSER = default_browser() if local else ""
-elif COOKIES_BROWSER.lower() in ("0", "off", "none"):
-    COOKIES_BROWSER = ""
-if COOKIES_BROWSER:
-    print(f"YouTube links use the YouTube login of: {COOKIES_BROWSER} (DEFORMER_COOKIES_BROWSER=0 turns this off)", flush=True)
+def cookies_browser(setting: str, host: str) -> tuple[str, bool]:
+    """DEFORMER_COOKIES_BROWSER -> (BROWSER[:PROFILE] whose YouTube login yt-dlp uses or '', picked automatically?).
 
-app = FastAPI()
+    YouTube serves the ~256 kbps audio (itags 141 / 774) only to a signed-in Premium account. `auto` (unset) is
+    the default browser, but only while the server listens on this machine alone, since everyone who can reach
+    it downloads with that login. `0` is none.
+    """
+    setting = setting.strip()
+    if setting.lower() == "auto":
+        return (default_browser() if host in ("127.0.0.1", "localhost", "::1") else ""), True
+    return ("" if setting.lower() in ("0", "off", "none") else setting), False
+
+
+COOKIES_BROWSER, COOKIES_AUTO = cookies_browser(os.environ.get("DEFORMER_COOKIES_BROWSER", "auto"),
+                                                os.environ.get("HOST", "127.0.0.1"))
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Start the GPU worker with the server, not on import (tests import this module without a model)."""
+    if COOKIES_BROWSER:
+        print(f"YouTube links use the YouTube login of: {COOKIES_BROWSER} (DEFORMER_COOKIES_BROWSER=0 turns this off)", flush=True)
+    threading.Thread(target=worker, daemon=True).start()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 jobs: dict = {}
 work: "queue.Queue[str]" = queue.Queue()
 _model = None
@@ -278,9 +291,6 @@ def worker():
         traceback.print_exc()
     while True:
         run_job(work.get())
-
-
-threading.Thread(target=worker, daemon=True).start()
 
 
 @app.post("/api/separate")

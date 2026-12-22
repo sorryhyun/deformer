@@ -4,6 +4,7 @@
     python tasks.py download     # upstream DeFormer @ UPSTREAM_REV, .venv, checksum-verified checkpoint
                                  # env DEFORMER_FA2=1: also the fp16 FlashAttention wheel (RTX 50-series, Linux)
                                  # env DEFORMER_INT8=1: also comfy-kitchen's int8 GEMM (De-Mix linears)
+    python tasks.py test         # tests/ (pytest; CPU only, no network, no checkpoint)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0 / DEFORMER_COOKIES_BROWSER=0
 
 Standard library only: `download` runs before .venv exists, through
@@ -206,7 +207,14 @@ def cmd_start(_args):
         pass
 
 
+def cmd_test(args):
+    # only adds the test group: --inexact keeps the optional groups and the newer yt-dlp
+    run(uv(), "sync", "--project", ROOT, "--locked", "--inexact", "--only-group", "test", "--quiet")
+    sys.exit(subprocess.call([str(VENV_PY), "-m", "pytest", *args], cwd=ROOT))
+
+
 COMMANDS = {
+    "test": (cmd_test, "tests/ with pytest: CPU only, no network, no checkpoint (make test ARGS='-k url')"),
     "download": (cmd_download, "upstream code (pinned) + .venv (uv, py3.12) + sha256-verified checkpoints/deformer_m.pt"),
     "start": (cmd_start, "web UI on http://HOST:PORT (127.0.0.1:8417, next free port if busy), opens the browser (OPEN=0 to skip)"),
 }
