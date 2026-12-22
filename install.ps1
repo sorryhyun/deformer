@@ -111,7 +111,7 @@ Write-Host @"
 
 Start it with start.bat in $Dir (double-click), or:
   cd $Dir; .venv\Scripts\python.exe tasks.py start
-Opens http://127.0.0.1:8000; the first start compiles the model (~1 min).
+Opens http://127.0.0.1:8417 (or the next free port); the first start compiles the model (~1 min).
 
 Drop an audio file or paste a YouTube link in the page.
 Model weights are CC-BY-NC 4.0 (non-commercial).

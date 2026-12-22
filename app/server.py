@@ -1,6 +1,6 @@
 """Minimal web UI for DeFormer (12-stem music source separation).
 
-Run:  .venv/bin/python app/server.py   ->  http://localhost:8000
+Run:  .venv/bin/python app/server.py   ->  http://localhost:8417
 """
 import json
 import os
@@ -16,6 +16,11 @@ from pathlib import Path
 
 # Inductor's default cache is under /tmp (gone after a reboot); keep compiled kernels with the checkpoint.
 os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path(__file__).resolve().parent.parent / "checkpoints" / "inductor-cache"))
+# The decoder's slot groups and the De-Mix chunks allocate large, differently sized buffers each segment;
+# expandable segments keep the caching allocator from fragmenting into OOMs on a 16 GB card.
+# Must be set before torch initializes CUDA. Linux only: the Windows allocator does not support it.
+if os.name != "nt":
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import av
 import numpy as np
@@ -36,6 +41,7 @@ JOBS_DIR = ROOT / "jobs"
 JOBS_DIR.mkdir(exist_ok=True)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT = CKPT_DIR / "deformer_m.pt"   # DeFormer-M only; `make download` fetches it
+INT8_CKPT = CKPT_DIR / "deformer_m_demix_int8_gptq.safetensors"   # offline GPTQ int8 weights (int8 group)
 VENV_DENO = Path(sys.executable).parent / ("deno.exe" if os.name == "nt" else "deno")
 
 app = FastAPI()
@@ -50,7 +56,7 @@ def get_model():
     if _model is None:
         if not CKPT.exists():
             raise FileNotFoundError(f"{CKPT} missing: run `make download`")
-        model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4)
+        model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4, int8_weights=INT8_CKPT)
         if DEVICE == "cuda" and os.environ.get("DEFORMER_COMPILE", "1") == "1":
             try:
                 compile_modules(model)
@@ -61,7 +67,7 @@ def get_model():
                 print("torch.compile failed; falling back to eager mode (DEFORMER_COMPILE=0)", flush=True)
                 del model
                 torch.cuda.empty_cache()
-                model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4)
+                model = make_lowmem(load_model(CKPT, device=DEVICE), slot_group=4, int8_weights=INT8_CKPT)
         _model = model
     return _model
 
@@ -219,7 +225,7 @@ threading.Thread(target=worker, daemon=True).start()
 
 
 @app.post("/api/separate")
-async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.25)):
+async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5)):
     if not 0 <= overlap < 0.95:
         raise HTTPException(400, "overlap must be in [0, 0.95)")
     job_id = uuid.uuid4().hex[:12]
@@ -235,7 +241,7 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.25)
 
 
 @app.post("/api/separate_url")
-def api_separate_url(url: str = Form(...), overlap: float = Form(0.25)):
+def api_separate_url(url: str = Form(...), overlap: float = Form(0.5)):
     url = url.strip()
     if not 0 <= overlap < 0.95:
         raise HTTPException(400, "overlap must be in [0, 0.95)")
@@ -272,4 +278,4 @@ app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8000)))
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8417)))

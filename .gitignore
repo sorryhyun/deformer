@@ -2,5 +2,6 @@
 __pycache__/
 checkpoints/
 jobs/
+outputs/
 # upstream code: cloned separately (see README)
 DeFormer/

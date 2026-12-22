@@ -30,18 +30,31 @@ accumulation, built for sm_120). The attention then runs on it and a 4 s segment
 less time (2.23 s to 2.00 s on an RTX 5070 Ti), with stems as close to an fp32 pass as before.
 Other cards keep PyTorch's attention; `DEFORMER_FA2=0 make start` turns it off, `DEFORMER_FA2=0 make download` removes it.
 
+Linux or Windows, RTX 20-series and newer: `DEFORMER_INT8=1 make download` also installs
+[comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) (0.2.43+anima.3; Linux needs libstdc++ from GCC 13+).
+The De-Mix linears then run as int8 GEMMs, with ConvRot (block Hadamard) rotation before the activations
+are quantized. A 4 s segment takes about 25% less time (2.07 s to 1.55 s on an RTX 5070 Ti, with FA2 on).
+Against an fp32 pass the stems are 43.3 dB SNR with the GPTQ weights below, where the bf16 path is 44.4 dB; without the rotation int8 would be 37.2 dB.
+With the int8 group, `make download` also fetches offline GPTQ int8 weights for those linears from
+`sorryhyun/deformer-m-int8-gptq`. The repo is private for now, so the fetch needs an `hf auth login` that can
+read it; without it the weights are quantized at load. On the calibration songs the GPTQ weights reach
+43.3 dB (round-to-nearest: 42.0 dB); on one held-out song, 40.0 dB (round-to-nearest: 38.4 dB).
+`DEFORMER_INT8_GPTQ=0 make start` uses round-to-nearest instead.
+The weights are CC BY-NC 4.0, as an adaptation of Meta's DeFormer-M.
+`DEFORMER_INT8=0 make start` turns it off, `DEFORMER_INT8=0 make download` removes it.
+
 ## Usage
 
 From a clone (`make X` just runs `python tasks.py X`):
 
 ```bash
 make download   # upstream code (pinned), .venv with uv, fetch + verify deformer_m.pt
-make start      # http://127.0.0.1:8000, opened in the browser  (make start HOST=0.0.0.0 PORT=9000, OPEN=0 to skip)
+make start      # http://127.0.0.1:8417 (next free port if busy), opened in the browser  (make start HOST=0.0.0.0 PORT=9000, OPEN=0 to skip)
 ```
 
 Only DeFormer-M is used. The model loads and compiles when the server starts (about 30-60 s).
 `DEFORMER_COMPILE=0 make start` skips torch.compile. Results go to `jobs/<id>/` as 24-bit FLAC (if any stem peaks above 1.0, all stems share one gain that brings it under, reported as `gain_db`);
-`http://localhost:8000/#<id>` reopens one.
+`http://localhost:8417/#<id>` reopens one.
 
 Besides file upload, the page takes a YouTube link (anything yt-dlp supports): the best audio stream
 is downloaded with yt-dlp, then separated. yt-dlp, deno (its JS runtime for YouTube) and PyAV (decodes

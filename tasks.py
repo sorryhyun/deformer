@@ -3,6 +3,7 @@
 
     python tasks.py download     # upstream DeFormer @ UPSTREAM_REV, .venv, checksum-verified checkpoint
                                  # env DEFORMER_FA2=1: also the fp16 FlashAttention wheel (RTX 50-series, Linux)
+                                 # env DEFORMER_INT8=1: also comfy-kitchen's int8 GEMM (De-Mix linears)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0
 
 Standard library only: `download` runs before .venv exists, through
@@ -12,6 +13,7 @@ import hashlib
 import io
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -28,7 +30,15 @@ UPSTREAM_REPO = "facebookresearch/DeFormer"
 UPSTREAM_REV = "5adac7a7b51dab825457565a207fcfaae3d838cd"   # private internals lowmem.py patches are checked against this
 UPSTREAM_DIR = ROOT / "DeFormer"
 CKPT = ROOT / "checkpoints" / "deformer_m.pt"
+DEFAULT_PORT = 8417                 # off the 8000/8080 that local dev tools probe
+PORT_TRIES = 20                     # a busy port moves start to the next one, up to PORT+19
 CKPT_SHA = "71e7349625f591af13ecfb2a6dee3411f80609be7066bb278826ef0952d6f7ae"
+# Offline int8 GPTQ weights for the De-Mix linears (the `int8` group); a private repo for now, so it needs
+# an `hf auth login` that can read it. Without them the int8 path quantizes at load (round-to-nearest).
+INT8_REPO = "sorryhyun/deformer-m-int8-gptq"
+INT8_REV = "3c3155624fd7282b056e9f3fab04c76239f88fad"
+INT8_CKPT = ROOT / "checkpoints" / "deformer_m_demix_int8_gptq.safetensors"
+INT8_SHA = "6274d5d3f6d78612c702175a949f25784a31a3591fc09beea9393e073a3692ac"
 
 
 def say(msg: str):
@@ -70,18 +80,25 @@ def fetch_upstream():
     stamp.write_text(UPSTREAM_REV + "\n")
 
 
-def want_fa2() -> bool:
-    """The optional `fa2-sm120` group (flash-attention-fp16, RTX 50-series on Linux):
-    DEFORMER_FA2=1 installs it, DEFORMER_FA2=0 removes it, unset keeps what .venv already has."""
-    env = os.environ.get("DEFORMER_FA2")
+def want_group(env_var: str, module: str) -> bool:
+    """An optional dependency group: env_var=1 installs it, env_var=0 removes it,
+    unset keeps what .venv already has (judged by its top-level module in site-packages)."""
+    env = os.environ.get(env_var)
     if env is not None:
         return env == "1"
-    return any((ROOT / ".venv").glob("lib/python*/site-packages/flash_attn"))
+    venv = ROOT / ".venv"
+    return any(venv.glob(f"lib/python*/site-packages/{module}")) or (venv / "Lib" / "site-packages" / module).exists()
+
+
+OPTIONAL_GROUPS = [   # (group in pyproject.toml, env var, module it installs)
+    ("fa2-sm120", "DEFORMER_FA2", "flash_attn"),        # flash-attention-fp16, RTX 50-series on Linux
+    ("int8", "DEFORMER_INT8", "comfy_kitchen"),         # comfy-kitchen int8 GEMM, Linux + Windows
+]
 
 
 def install_venv():
     """.venv exactly as uv.lock pins it (pyproject.toml), then yt-dlp past the lock: YouTube breaks old releases."""
-    groups = ["--group", "fa2-sm120"] if want_fa2() else []
+    groups = [a for g, env, mod in OPTIONAL_GROUPS if want_group(env, mod) for a in ("--group", g)]
     for cmd in ([uv(), "sync", "--project", ROOT, "--locked", *groups],
                 [uv(), "pip", "install", "--python", VENV_PY, "--upgrade", "yt-dlp[default]"]):
         for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
@@ -116,18 +133,61 @@ def fetch_checkpoint():
     say("checkpoint SHA-256 OK")
 
 
+def fetch_int8_weights():
+    """The GPTQ weights, when the int8 group is installed. Best effort: a failed fetch only warns."""
+    if not want_group("DEFORMER_INT8", "comfy_kitchen") or (INT8_CKPT.exists() and sha256(INT8_CKPT) == INT8_SHA):
+        return
+    say(f"downloading int8 GPTQ weights from {INT8_REPO} (~110 MB)")
+    try:
+        run(VENV_PY, "-c", "from huggingface_hub import hf_hub_download as d; "
+            f"d({INT8_REPO!r}, {INT8_CKPT.name!r}, revision={INT8_REV!r}, local_dir={str(INT8_CKPT.parent)!r})")
+    except subprocess.CalledProcessError:
+        say(f"could not fetch {INT8_REPO} (private: needs `hf auth login`); int8 will quantize at load instead")
+        return
+    if sha256(INT8_CKPT) != INT8_SHA:
+        INT8_CKPT.unlink()
+        say("int8 GPTQ weights SHA-256 mismatch; deleted, int8 will quantize at load instead")
+        return
+    say("int8 GPTQ weights SHA-256 OK")
+
+
 def cmd_download(_args):
     fetch_upstream()
     install_venv()
     fetch_checkpoint()
+    fetch_int8_weights()
     say("done: python tasks.py start  (or make start)")
+
+
+def port_free(host, port):
+    """True when nothing listens on port and host:port can be bound (uvicorn binds it moments later)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return False                     # something answers there
+    except OSError:
+        pass
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as s:
+        if not WIN:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # as uvicorn does: TIME_WAIT leftovers are fine
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
 
 
 def cmd_start(_args):
     if not VENV_PY.exists() or not CKPT.exists():
         sys.exit("not installed: run `python tasks.py download` (or make download) first")
-    host, port = os.environ.get("HOST", "127.0.0.1"), os.environ.get("PORT", "8000")
+    host, first = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", DEFAULT_PORT))
+    port = next((p for p in range(first, first + PORT_TRIES) if port_free(host, p)), None)
+    if port is None:
+        sys.exit(f"ports {first}-{first + PORT_TRIES - 1} are all in use: set PORT=... to another one")
+    if port != first:
+        say(f"port {first} is in use, using {port}")
+    port = str(port)
     url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"   # 0.0.0.0 is a bind address, not a reachable one
+    say(f"starting on {url}")
 
     def open_when_up():
         for _ in range(240):
@@ -149,7 +209,7 @@ def cmd_start(_args):
 
 COMMANDS = {
     "download": (cmd_download, "upstream code (pinned) + .venv (uv, py3.12) + sha256-verified checkpoints/deformer_m.pt"),
-    "start": (cmd_start, "web UI on http://HOST:PORT (127.0.0.1:8000), opens the browser (OPEN=0 to skip)"),
+    "start": (cmd_start, "web UI on http://HOST:PORT (127.0.0.1:8417, next free port if busy), opens the browser (OPEN=0 to skip)"),
 }
 
 

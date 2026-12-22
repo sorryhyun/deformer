@@ -81,7 +81,7 @@ $(printf '\033[1;32m✓ installed to %s/\033[0m' "$DIR")
 Next steps:
   cd $DIR
   make start               # or: .venv/bin/python tasks.py start
-                           #   http://127.0.0.1:8000, opens in the browser
+                           #   http://127.0.0.1:8417 (next free port if busy), opens in the browser
                            #   first start compiles the model (~1 min)
 
 Drop an audio file or paste a YouTube link in the page.
