@@ -60,6 +60,14 @@ Besides file upload, the page takes a YouTube link (anything yt-dlp supports): t
 is downloaded with yt-dlp, then separated. yt-dlp, deno (its JS runtime for YouTube) and PyAV (decodes
 m4a / webm without a system ffmpeg) are installed into `.venv` (yt-dlp is upgraded on every `make download`).
 
+YouTube gives signed-out clients about 128 kbps at most and Premium accounts ~256 kbps where the video has it, so
+YouTube links are downloaded with the YouTube login of your default browser (its cookies are read locally and
+used for YouTube links only; the server prints which browser at startup). If that fails, the download runs signed
+out. The page shows the codec and bitrate it got. `DEFORMER_COOKIES_BROWSER=0 make start` turns this off, and
+`DEFORMER_COOKIES_BROWSER="chrome:Profile 1"` (or `firefox`, ...) picks another browser or profile. With
+`HOST=0.0.0.0` it is off unless you set a browser, since everyone who can reach the server would use your login.
+yt-dlp warns that using an account carries some risk of YouTube restricting it.
+
 ## What differs from upstream inference
 
 - `app/lowmem.py`: the released forward decodes all 12 slots at once and runs each De-Mix layer

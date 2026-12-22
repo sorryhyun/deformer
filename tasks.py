@@ -4,7 +4,7 @@
     python tasks.py download     # upstream DeFormer @ UPSTREAM_REV, .venv, checksum-verified checkpoint
                                  # env DEFORMER_FA2=1: also the fp16 FlashAttention wheel (RTX 50-series, Linux)
                                  # env DEFORMER_INT8=1: also comfy-kitchen's int8 GEMM (De-Mix linears)
-    python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0
+    python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0 / DEFORMER_COOKIES_BROWSER=0
 
 Standard library only: `download` runs before .venv exists, through
 `uv run --no-project --python 3.12 python tasks.py download` (what install.sh / install.ps1 do).

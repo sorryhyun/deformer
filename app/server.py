@@ -6,6 +6,7 @@ import json
 import os
 import queue
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +14,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Inductor's default cache is under /tmp (gone after a reboot); keep compiled kernels with the checkpoint.
 os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(Path(__file__).resolve().parent.parent / "checkpoints" / "inductor-cache"))
@@ -43,6 +45,38 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT = CKPT_DIR / "deformer_m.pt"   # DeFormer-M only; `make download` fetches it
 INT8_CKPT = CKPT_DIR / "deformer_m_demix_int8_gptq.safetensors"   # offline GPTQ int8 weights (int8 group)
 VENV_DENO = Path(sys.executable).parent / ("deno.exe" if os.name == "nt" else "deno")
+
+
+def default_browser() -> str:
+    """yt-dlp's name for the system default browser (the one `make start` opens the page in), or ''."""
+    try:
+        if os.name == "nt":
+            import winreg
+            key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                name = winreg.QueryValueEx(k, "ProgId")[0]                  # ChromeHTML, MSEdgeHTM, FirefoxURL-...
+        else:
+            name = subprocess.run(["xdg-settings", "get", "default-web-browser"],   # google-chrome.desktop, ...
+                                  capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    known = ("chromium", "chrome", "brave", "edge", "firefox", "vivaldi", "opera")
+    return next((b for b in known if b in name.lower()), "")
+
+
+# BROWSER[:PROFILE] whose YouTube login yt-dlp uses (e.g. chrome, chrome:Default, firefox), 0 for none.
+# YouTube serves the ~256 kbps audio (itags 141 / 774) only to a signed-in Premium account.
+# Unset: the default browser, but only while the server listens on this machine alone, since everyone who
+# can reach it downloads with that login.
+COOKIES_BROWSER = os.environ.get("DEFORMER_COOKIES_BROWSER", "auto").strip()
+COOKIES_AUTO = COOKIES_BROWSER.lower() == "auto"
+if COOKIES_AUTO:
+    local = os.environ.get("HOST", "127.0.0.1") in ("127.0.0.1", "localhost", "::1")
+    COOKIES_BROWSER = default_browser() if local else ""
+elif COOKIES_BROWSER.lower() in ("0", "off", "none"):
+    COOKIES_BROWSER = ""
+if COOKIES_BROWSER:
+    print(f"YouTube links use the YouTube login of: {COOKIES_BROWSER} (DEFORMER_COOKIES_BROWSER=0 turns this off)", flush=True)
 
 app = FastAPI()
 jobs: dict = {}
@@ -90,6 +124,11 @@ def load_audio(path: Path) -> tuple[torch.Tensor, int]:
     return torch.from_numpy(np.ascontiguousarray(data.reshape(-1, ch).T)), sr
 
 
+def is_youtube(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+
+
 def fetch_url(job_id: str):
     """Download a YouTube (or any yt-dlp supported) link's best audio stream, then queue the job."""
     import yt_dlp
@@ -109,7 +148,8 @@ def fetch_url(job_id: str):
         # YouTube needs a JS runtime; `make download` installs deno into .venv/bin, which is not on PATH
         "js_runtimes": {"deno": {"path": str(VENV_DENO)} if VENV_DENO.exists() else {}},
     }
-    try:
+
+    def download(opts):
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(job["url"], download=False)
             if info.get("_type") == "playlist":
@@ -117,7 +157,26 @@ def fetch_url(job_id: str):
             if info.get("is_live"):
                 raise ValueError("라이브 스트림은 지원하지 않습니다")
             job.update(filename=info.get("title") or job["url"], duration=info.get("duration"))
-            ydl.process_ie_result(info, download=True)
+            info = ydl.process_ie_result(info, download=True)
+        # what was really downloaded, e.g. "opus 246 kbps"
+        kbps = info.get("abr") or info.get("tbr")
+        job["source"] = " ".join(filter(None, [(info.get("acodec") or "").split(".")[0], kbps and f"{kbps:.0f} kbps"]))
+
+    try:
+        # the login goes to YouTube links only, never to whatever other site a link points at
+        if COOKIES_BROWSER and is_youtube(job["url"]):
+            browser, _, profile = COOKIES_BROWSER.partition(":")
+            try:
+                download({**opts, "cookiesfrombrowser": (browser.lower(), profile or None, None, None)})
+            except yt_dlp.utils.YoutubeDLError as e:  # unreadable cookies, or YouTube refuses the signed-in request
+                print(f"YouTube download with the {browser} login failed ({e}); retrying without it", flush=True)
+                for p in d.glob("input.*"):
+                    p.unlink()
+                download(opts)
+                if not COOKIES_AUTO:   # the user asked for this login, so say on the page that it was not used
+                    job["source"] += " (로그인 실패, 비로그인으로 받음)"
+        else:
+            download(opts)
         files = [p for p in d.glob("input.*") if not p.name.endswith((".part", ".ytdl"))]
         if not files:
             raise FileNotFoundError("다운로드된 오디오 파일이 없습니다")

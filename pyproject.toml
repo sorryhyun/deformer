@@ -20,6 +20,8 @@ dependencies = [
     # tasks.py upgrades yt-dlp past the lock on every download (YouTube breaks old versions).
     "yt-dlp[default]",
     "deno",
+    # DEFORMER_COOKIES_BROWSER on Linux: yt-dlp gets Chrome's cookie key from the GNOME keyring through this
+    "secretstorage ; sys_platform == 'linux'",
     # PyAV (bundled FFmpeg) decodes what libsndfile cannot (m4a, webm/opus), so no system ffmpeg is needed
     "av",
 ]
