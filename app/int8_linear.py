@@ -62,6 +62,10 @@ class Int8Linear(torch.nn.Module):
 # which DeFormer-M's 768 (qkv, fc1) and 3072 (fc2) are.
 INT8_PLAN = {"qkv": 256, "out": 0, "fc1": 256, "fc2": 256}
 
+# Blocks whose MLP (fc1, GELU, fc2) stays in the body's dtype. The late MLPs lose the most to int8: leaving these
+# four out gains 0.9 dB SNR (31 segments of four songs) for 6% more time per segment.
+FLOAT_MLP_BLOCKS = frozenset({8, 9, 10, 11})
+
 
 def _load_int8_weights(path) -> dict:
     """{module path: (int8 codes, fp32 scale, ConvRot group)} from the offline GPTQ safetensors."""
@@ -73,16 +77,16 @@ def _load_int8_weights(path) -> dict:
 
 
 def enable_int8(model, dtype: torch.dtype, plan: dict = None, weights=None) -> bool:
-    """Put the De-Mix linears (qkv, out, fc1, fc2 of every block) on comfy-kitchen's int8 GEMM.
+    """Put the De-Mix linears (qkv, out, fc1, fc2) on comfy-kitchen's int8 GEMM, except FLOAT_MLP_BLOCKS' MLPs.
 
     `weights`: the offline GPTQ safetensors (sorryhyun/deformer-m-int8-gptq). When it exists, and
     DEFORMER_INT8_GPTQ is not `0`, its codes, scales and ConvRot groups are used as they are. Otherwise
     the weights are quantized at load by round-to-nearest with `plan`'s groups.
 
     On when the optional `int8` group is installed, unless DEFORMER_INT8=0. Unlike the other patches
-    here it is not exact: on two songs the stems are 51-53 dB SNR from an fp32 pass (round-to-nearest
-    48-49), where the fp16 path without int8 is 60-61 dB.
-    Everything outside the De-Mix blocks stays in `dtype`, the body's autocast dtype. Returns whether the swap was made.
+    here it is not exact: on four songs the stems are 47-54 dB SNR from an fp32 pass, where the fp16 path
+    without int8 is 58-61 dB. Everything else, FLOAT_MLP_BLOCKS' MLPs included, stays in `dtype`, the body's
+    autocast dtype. Returns whether the swap was made.
     """
     if os.environ.get("DEFORMER_INT8", "1") != "1" or not torch.cuda.is_available():
         return False
@@ -110,6 +114,8 @@ def enable_int8(model, dtype: torch.dtype, plan: dict = None, weights=None) -> b
             ra.attn.qkv = swap(f"{b}.{tag}.attn.qkv", ra.attn.qkv, "qkv")
             ra.attn.out = swap(f"{b}.{tag}.attn.out", ra.attn.out, "out")
             n += 2
+        if i in FLOAT_MLP_BLOCKS:
+            continue
         ff = blk.mlp.mlp                                       # Linear -> GELU -> Linear
         ff[0] = swap(f"{b}.mlp.mlp.0", ff[0], "fc1")
         ff[2] = swap(f"{b}.mlp.mlp.2", ff[2], "fc2", gelu=True)

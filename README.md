@@ -33,12 +33,14 @@ Other cards keep PyTorch's attention; `DEFORMER_FA2=0 make start` turns it off, 
 Linux or Windows, RTX 20-series and newer: `DEFORMER_INT8=1 make download` also installs
 [comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) (0.2.43+anima.3; Linux needs libstdc++ from GCC 13+).
 The De-Mix linears then run as int8 GEMMs, with ConvRot (block Hadamard) rotation before the activations
-are quantized. A 4 s segment takes about 25% less time (2.07 s to 1.55 s on an RTX 5070 Ti, with FA2 on).
-Against an fp32 pass the stems are 51 to 53 dB SNR on two songs with the GPTQ weights below, where the path without int8 is 60 to 61 dB.
+are quantized; the MLPs of the last four De-Mix blocks, which lose the most to int8, stay in fp16. A 4 s segment
+takes about 20% less time (2.07 s to 1.65 s on an RTX 5070 Ti, with FA2 on).
+Against an fp32 pass the stems average 47 to 54 dB SNR on four songs with the GPTQ weights below, where the path
+without int8 is 58 to 61 dB.
 With the int8 group, `make download` also fetches offline GPTQ int8 weights for those linears from
 [sorryhyun/deformer-m-int8-gptq](https://huggingface.co/sorryhyun/deformer-m-int8-gptq); if the fetch fails, the
-weights are quantized at load instead (round-to-nearest, 48 to 49 dB). Both songs were in the GPTQ calibration set.
-One held-out song is far more sensitive to rounding: 36 to 38 dB with int8 at any precision tried around it.
+weights are quantized at load instead (round-to-nearest, about 2.5 dB lower). Three of the four songs were in the
+GPTQ calibration set; the held-out one is the 47 dB.
 `DEFORMER_INT8_GPTQ=0 make start` uses round-to-nearest instead.
 The weights are CC BY-NC 4.0, as an adaptation of Meta's DeFormer-M.
 `DEFORMER_INT8=0 make start` turns it off, `DEFORMER_INT8=0 make download` removes it.
