@@ -5,7 +5,7 @@
 # Installs uv if missing, downloads the latest release (no git or make needed),
 # then runs `python tasks.py download`: upstream DeFormer at the pinned commit,
 # .venv (torch 2.16 + CUDA 13.5, triton-windows, FastAPI,
-# yt-dlp + deno, PyAV, comfy-kitchen int8), the checksum-verified DeFormer-M
+# yt-dlp + deno, PyAV, the FlashAttention and int8 kernels), the checksum-verified DeFormer-M
 # checkpoint and its int8 GPTQ weights ($env:DEFORMER_INT8 = '0' skips the int8 parts).
 # Then puts a DeFormer shortcut (to start.bat) on the desktop and in the folder this was run from.
 # Mirrors install.sh, except for the shortcuts: keep the two in sync.

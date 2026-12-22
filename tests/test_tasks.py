@@ -15,22 +15,34 @@ def test_port_free():
     assert tasks.port_free("127.0.0.1", port)
 
 
-def test_want_group(monkeypatch, tmp_path):
-    monkeypatch.setattr(tasks, "ROOT", tmp_path)
-    monkeypatch.delenv("DEFORMER_X", raising=False)
-    assert not tasks.want_group("DEFORMER_X", "mod")
-    (tmp_path / ".venv/lib/python3.12/site-packages/mod").mkdir(parents=True)
-    assert tasks.want_group("DEFORMER_X", "mod")           # unset: keep what is installed
-    assert tasks.want_group("DEFORMER_X", "other", True)   # unset: installed by default
-    monkeypatch.setenv("DEFORMER_X", "0")
-    assert not tasks.want_group("DEFORMER_X", "mod")
-    assert not tasks.want_group("DEFORMER_X", "mod", True)
+@pytest.mark.parametrize("generation, env, expected", [
+    (12, {}, {"fa2-sm120", "int8"}),
+    (8, {}, {"fa2-sm80", "int8"}),
+    (7, {}, {"int8"}),                                     # RTX 20-series: no FlashAttention wheel
+    (0, {}, {"int8"}),
+    (12, {"DEFORMER_FA2": "0"}, {"int8"}),
+    (8, {"DEFORMER_INT8": "0"}, {"fa2-sm80"}),
+])
+def test_kernel_groups(monkeypatch, generation, env, expected):
+    monkeypatch.setattr(tasks, "gpu_generation", lambda: generation)
+    for var in ("DEFORMER_FA2", "DEFORMER_INT8"):
+        monkeypatch.delenv(var, raising=False)
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+    assert {g for g, want in tasks.kernel_groups().items() if want} == expected
 
 
-def test_optional_groups_exist():
-    groups = tomllib.loads((tasks.ROOT / "pyproject.toml").read_text())["dependency-groups"]
-    assert {g for g, *_ in tasks.OPTIONAL_GROUPS} <= set(groups)
-    assert "dev" not in groups                             # uv would install it for everyone
+@pytest.mark.parametrize("out, expected", [("12.0\n", 12), ("8.9\n8.6\n", 8), ("7.5\n12.0\n", 12), ("", 0), ("[N/A]\n", 0)])
+def test_gpu_generation(monkeypatch, out, expected):
+    monkeypatch.setattr(tasks.subprocess, "run", lambda *a, **k: tasks.subprocess.CompletedProcess(a, 0, out))
+    assert tasks.gpu_generation() == expected
+
+
+def test_groups_match_pyproject():
+    pyproject = tomllib.loads((tasks.ROOT / "pyproject.toml").read_text())
+    groups = set(tasks.kernel_groups())
+    assert groups <= set(pyproject["dependency-groups"])
+    assert set(pyproject["tool"]["uv"]["default-groups"]) <= groups   # not `test`
 
 
 def test_start_refuses_without_an_install(monkeypatch, tmp_path):

@@ -1,6 +1,7 @@
-"""Optional FlashAttention with fp16 accumulation for the head-dim-64 attentions (the `fa2-sm120` group)."""
+"""Optional FlashAttention with fp16 accumulation for the head-dim-64 attentions (the `fa2-*` groups)."""
 import inspect
 import os
+from importlib.metadata import PackageNotFoundError, version
 
 import torch
 
@@ -8,7 +9,7 @@ from deformer.model.layers import JointAttention
 
 
 class FA2JointAttention(JointAttention):
-    """JointAttention on flash-attention-fp16's fp16 forward (the optional `fa2-sm120` group).
+    """JointAttention on flash-attention-fp16's fp16 forward (the optional `fa2-*` groups).
 
     Same math as upstream with Q, K, V kept in FlashAttention's [B, L, H, D] layout, so the qkv
     view needs no permute. Q, K and V go in as fp16 (the cast of Q and K fuses into the norm + RoPE
@@ -32,15 +33,21 @@ class FA2JointAttention(JointAttention):
 
 
 def enable_fa2(model, dtype: torch.dtype) -> bool:
-    """Put the head-dim-64 attentions on flash-attention-fp16 when its wheel is installed.
+    """Put the head-dim-64 attentions on flash-attention-fp16 when a wheel for this card is installed.
 
-    The wheel is built for RTX 50-series cards (sm_120) only; anything else, or DEFORMER_FA2=0,
-    keeps F.scaled_dot_product_attention. `dtype` is the body's autocast dtype. Returns whether the swap
-    was made.
+    A wheel has the kernels of one GPU generation, named in its version (2.8.3+sm120.261222): sm120 for
+    RTX 50-series, sm80 for RTX 30 / 40. Without a match, or with DEFORMER_FA2=0, the attentions keep
+    F.scaled_dot_product_attention. `dtype` is the body's autocast dtype. Returns whether the swap was made.
     """
     if os.environ.get("DEFORMER_FA2", "1") != "1" or not torch.cuda.is_available():
         return False
-    if torch.cuda.get_device_capability()[0] != 12:
+    major = torch.cuda.get_device_capability()[0]
+    try:
+        wheel = version("flash-attn")
+    except PackageNotFoundError:
+        return False
+    if f"+sm{major}0." not in wheel:
+        print(f"flash-attention-fp16: {wheel} has no kernels for this card (sm_{major}x), keeping SDPA", flush=True)
         return False
     os.environ.setdefault("FLASH_ATTN_FP16ACC_FWD64", "1")     # the wheel reads it at import
     try:

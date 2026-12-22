@@ -27,14 +27,20 @@ dependencies = [
     "watchfiles>=1.3.0",
 ]
 
-# Optional (`DEFORMER_FA2=1 make download`): FlashAttention with fp16 accumulation for RTX 50-series
-# cards (sm_120) on Linux, from sorryhyun/flash-attention-fp16. app/lowmem.py puts the head-dim-64
-# attentions on it when it is installed and the card is sm_120; anything else keeps SDPA.
 [dependency-groups]
-# `make test`; not named `dev`, which uv installs by default
+# `make test`; left out of default-groups below, so only `make test` installs it
 test = ["pytest", "httpx2"]   # httpx2: starlette's TestClient
+# On by default (`DEFORMER_FA2=0 make download` leaves it out): FlashAttention with fp16 accumulation, from
+# sorryhyun/flash-attention-fp16. A wheel holds the kernels of one GPU generation, so tasks.py picks the group by the
+# card: sm120 = RTX 50-series, sm80 = RTX 30 / 40-series. app/fa2_attention.py puts the head-dim-64 attentions on it
+# when the wheel fits the card; anything else keeps SDPA.
 fa2-sm120 = [
-    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261221/flash_attn-2.8.3+sm120.261221-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261222/flash_attn-2.8.3+sm120.261222-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261222/flash_attn-2.8.3+sm120.261222-cp310-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+fa2-sm80 = [
+    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261222/flash_attn-2.8.3+sm80.261222-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261222/flash_attn-2.8.3+sm80.261222-cp310-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 # On by default (`DEFORMER_INT8=0 make download` leaves it out): comfy-kitchen's W8A8 GEMM with ConvRot rotation, from
 # sorryhyun/comfy-kitchen (0.2.43+anima.3; sm_75/80/89/120, Linux needs libstdc++ from GCC 13+).
@@ -51,6 +57,10 @@ testpaths = ["tests"]   # not DeFormer/tests
 
 [tool.uv]
 package = false
+# So that a plain `uv sync` keeps the kernels; tasks.py passes --no-group for the ones it leaves out. uv cannot see the
+# GPU: on an RTX 30 / 40 card use `make download`, or `uv sync --no-group fa2-sm120 --group fa2-sm80`.
+default-groups = ["fa2-sm120", "int8"]
+conflicts = [[{ group = "fa2-sm120" }, { group = "fa2-sm80" }]]
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
