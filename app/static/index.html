@@ -49,6 +49,7 @@
   .yt { position:relative; }
   #ytPop { width:340px; max-width:85vw; }
   #ytPop p { margin:0 0 10px; color:var(--dim); font-size:13px; } #ytPop p b { color:var(--fg); }
+  #ytPop ol { margin:0 0 10px; padding-left:20px; color:var(--dim); font-size:13px; } #ytPop li { margin-bottom:4px; } #ytPop li b { color:var(--fg); } #ytPop a { color:var(--accent); }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#6b717c; margin-right:6px; }
   .dot.ok { background:#3ecf7a; } .dot.warn { background:#e0b03a; } .dot.bad { background:#e05a4a; }
   #dir { width:130px; } #localFile { flex:1; min-width:0; }
@@ -83,7 +84,14 @@
         <button id="ytBtn" class="small" aria-expanded="false"><i class="dot"></i><span>확인 중…</span></button>
         <div id="ytPop" class="pop hidden">
           <p id="ytMsg"></p>
-          <p>브라우저 로그인을 못 읽으면 YouTube에 로그인한 브라우저에서 확장 프로그램 등으로 <b>cookies.txt</b>(Netscape 형식)를 내보내 등록하세요. youtube.com 쿠키만 이 PC의 프로젝트 폴더에 저장됩니다. 시크릿 창에서 로그인해 내보낸 뒤 그 창을 닫으면 쿠키가 오래 유지됩니다.</p>
+          <p>브라우저 로그인을 못 읽으면 <b>cookies.txt</b>를 내보내 등록하세요 (Chrome 기준).</p>
+          <ol>
+            <li><a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc" target="_blank" rel="noopener noreferrer">Get cookies.txt LOCALLY</a> 확장을 설치하고, 확장 세부정보에서 <b>시크릿 모드에서 허용</b>을 켭니다.</li>
+            <li>시크릿 창에서 YouTube에 로그인한 뒤, 같은 탭에서 <b>youtube.com/robots.txt</b>로 이동합니다.</li>
+            <li>확장을 열어 <b>Netscape</b> 형식으로 <b>Export</b>하고, 로그아웃하지 말고 시크릿 창을 닫습니다.</li>
+            <li>아래 버튼으로 파일을 등록하고, 내려받은 원본은 지웁니다.</li>
+          </ol>
+          <p>youtube.com 쿠키만 이 PC의 프로젝트 폴더에 저장됩니다.</p>
           <button id="ytAdd" class="small">cookies.txt 등록</button>
           <button id="ytCheck" class="small">다시 확인</button>
           <button id="ytDel" class="small">쿠키 삭제</button>
