@@ -5,8 +5,10 @@
 # Installs uv if missing, downloads the latest release (no git or make needed),
 # then runs `python tasks.py download`: upstream DeFormer at the pinned commit,
 # .venv (torch 2.16 + CUDA 13.5, triton-windows, FastAPI,
-# yt-dlp + deno, PyAV) and the checksum-verified DeFormer-M checkpoint.
-# Mirrors install.sh: keep the two in sync.
+# yt-dlp + deno, PyAV, comfy-kitchen int8), the checksum-verified DeFormer-M
+# checkpoint and its int8 GPTQ weights ($env:DEFORMER_INT8 = '0' skips the int8 parts).
+# Then puts a DeFormer shortcut (to start.bat) on the desktop and in the folder this was run from.
+# Mirrors install.sh, except for the shortcuts: keep the two in sync.
 #
 # Options (env vars, since args don't pass through `irm | iex`):
 #   $env:DEFORMER_VERSION = 'v0.1.0'   release tag, or a branch   (default: latest release, else main)
@@ -20,6 +22,8 @@ $Dir     = if ($env:DEFORMER_DIR) { $env:DEFORMER_DIR } else { 'deformer' }
 function Say($m)  { Write-Host "==> $m" -ForegroundColor Cyan }
 function Die($m)  { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
 function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
+
+$StartedIn = (Get-Location -PSProvider FileSystem).ProviderPath   # before Set-Location below
 
 if (-not (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue)) {
   Warn 'nvidia-smi not found: DeFormer-M needs an NVIDIA GPU with 16 GB (CPU works, very slowly)'
@@ -105,11 +109,28 @@ then re-run, from $((Resolve-Path '.').Path):
   Die 'install incomplete'
 }
 
+# 5. shortcuts to start.bat ----------------------------------------------------
+function Add-StartShortcut($Folder, $AppDir) {
+  $lnk = Join-Path $Folder 'DeFormer.lnk'
+  try {
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $s.TargetPath = Join-Path $AppDir 'start.bat'
+    $s.WorkingDirectory = $AppDir
+    $s.Description = 'DeFormer web UI'
+    $s.Save()
+    Say "shortcut: $lnk"
+  } catch { Warn "could not create ${lnk}: $_" }   # the install itself is fine
+}
+$AppDir = (Get-Location -PSProvider FileSystem).ProviderPath
+# GetFolderPath follows a desktop that OneDrive has moved
+@([Environment]::GetFolderPath('Desktop'), $StartedIn) | Where-Object { $_ } | Select-Object -Unique |
+  ForEach-Object { Add-StartShortcut $_ $AppDir }
+
 Write-Host ""
 Write-Host "[OK] installed to $Dir\" -ForegroundColor Green
 Write-Host @"
 
-Start it with start.bat in $Dir (double-click), or:
+Start it with the DeFormer shortcut (desktop, or the folder you ran this in), or:
   cd $Dir; .venv\Scripts\python.exe tasks.py start
 Opens http://127.0.0.1:8417 (or the next free port); the first start compiles the model (~1 min).
 

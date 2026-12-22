@@ -3,7 +3,8 @@
 
     python tasks.py download     # upstream DeFormer @ UPSTREAM_REV, .venv, checksum-verified checkpoint
                                  # env DEFORMER_FA2=1: also the fp16 FlashAttention wheel (RTX 50-series, Linux)
-                                 # env DEFORMER_INT8=1: also comfy-kitchen's int8 GEMM (De-Mix linears)
+                                 # env DEFORMER_INT8=1: also comfy-kitchen's int8 GEMM (De-Mix linears) and its
+                                 # GPTQ weights; the default, DEFORMER_INT8=0 leaves them out
     python tasks.py test         # tests/ (pytest; CPU only, no network, no checkpoint)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0 / DEFORMER_COOKIES_BROWSER=0
 
@@ -80,25 +81,28 @@ def fetch_upstream():
     stamp.write_text(UPSTREAM_REV + "\n")
 
 
-def want_group(env_var: str, module: str) -> bool:
-    """An optional dependency group: env_var=1 installs it, env_var=0 removes it,
-    unset keeps what .venv already has (judged by its top-level module in site-packages)."""
+def want_group(env_var: str, module: str, default: bool = False) -> bool:
+    """An optional dependency group: env_var=1 installs it, env_var=0 removes it, unset installs it when
+    `default`, else keeps what .venv already has (judged by its top-level module in site-packages)."""
     env = os.environ.get(env_var)
     if env is not None:
         return env == "1"
+    if default:
+        return True
     venv = ROOT / ".venv"
     return any(venv.glob(f"lib/python*/site-packages/{module}")) or (venv / "Lib" / "site-packages" / module).exists()
 
 
-OPTIONAL_GROUPS = [   # (group in pyproject.toml, env var, module it installs)
-    ("fa2-sm120", "DEFORMER_FA2", "flash_attn"),        # flash-attention-fp16, RTX 50-series on Linux
-    ("int8", "DEFORMER_INT8", "comfy_kitchen"),         # comfy-kitchen int8 GEMM, Linux + Windows
+INT8_GROUP = ("DEFORMER_INT8", "comfy_kitchen", True)   # on by default; where its library cannot load, int8_linear.py keeps fp16
+OPTIONAL_GROUPS = [   # (group in pyproject.toml, *want_group arguments)
+    ("fa2-sm120", "DEFORMER_FA2", "flash_attn", False),  # flash-attention-fp16, RTX 50-series on Linux
+    ("int8", *INT8_GROUP),                               # comfy-kitchen int8 GEMM, Linux + Windows
 ]
 
 
 def install_venv():
     """.venv exactly as uv.lock pins it (pyproject.toml), then yt-dlp past the lock: YouTube breaks old releases."""
-    groups = [a for g, env, mod in OPTIONAL_GROUPS if want_group(env, mod) for a in ("--group", g)]
+    groups = [a for g, *want in OPTIONAL_GROUPS if want_group(*want) for a in ("--group", g)]
     for cmd in ([uv(), "sync", "--project", ROOT, "--locked", *groups],
                 [uv(), "pip", "install", "--python", VENV_PY, "--upgrade", "yt-dlp[default]"]):
         for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
@@ -135,7 +139,7 @@ def fetch_checkpoint():
 
 def fetch_int8_weights():
     """The GPTQ weights, when the int8 group is installed. Best effort: a failed fetch only warns."""
-    if not want_group("DEFORMER_INT8", "comfy_kitchen") or (INT8_CKPT.exists() and sha256(INT8_CKPT) == INT8_SHA):
+    if not want_group(*INT8_GROUP) or (INT8_CKPT.exists() and sha256(INT8_CKPT) == INT8_SHA):
         return
     say(f"downloading int8 GPTQ weights from {INT8_REPO} (~110 MB)")
     try:

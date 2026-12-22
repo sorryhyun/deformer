@@ -5,9 +5,10 @@
 #
 # Installs uv if missing, downloads the latest release tarball (no git or make
 # needed), then runs `python tasks.py download`: upstream DeFormer at the
-# pinned commit, .venv (torch, FastAPI, yt-dlp + deno, PyAV) and the
-# checksum-verified DeFormer-M checkpoint (~1 GB, no Hugging Face login).
-# Mirrors install.ps1: keep the two in sync.
+# pinned commit, .venv (torch, FastAPI, yt-dlp + deno, PyAV, comfy-kitchen
+# int8), the checksum-verified DeFormer-M checkpoint (~1 GB, no Hugging Face
+# login) and its int8 GPTQ weights (DEFORMER_INT8=0 skips the int8 parts).
+# Mirrors install.ps1, except for its shortcuts: keep the two in sync.
 #
 # Options (env vars, since args are awkward through a pipe):
 #   DEFORMER_VERSION=v0.1.0    release tag, or a branch   (default: latest release, else main)

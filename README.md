@@ -17,7 +17,7 @@ cd deformer && make start          # or: .venv/bin/python tasks.py start
 ```powershell
 # Windows (PowerShell)
 irm https://github.com/sorryhyun/deformer/releases/latest/download/install.ps1 | iex
-# then double-click deformer\start.bat
+# then double-click the DeFormer shortcut it puts on the desktop and in the current folder (or deformer\start.bat)
 ```
 
 Needs an NVIDIA GPU with 16 GB. `DEFORMER_DIR` / `DEFORMER_VERSION` pick the target directory and
@@ -30,8 +30,8 @@ accumulation, built for sm_120). The attention then runs on it and a 4 s segment
 less time (2.23 s to 2.00 s on an RTX 5070 Ti), with stems as close to an fp32 pass as before.
 Other cards keep PyTorch's attention; `DEFORMER_FA2=0 make start` turns it off, `DEFORMER_FA2=0 make download` removes it.
 
-Linux or Windows, RTX 20-series and newer: `DEFORMER_INT8=1 make download` also installs
-[comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) (0.2.43+anima.3; Linux needs libstdc++ from GCC 13+).
+Linux or Windows, RTX 20-series and newer: `make download` also installs
+[comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) (0.2.43+anima.3; Linux needs libstdc++ from GCC 13+, else the model stays in fp16).
 The De-Mix linears then run as int8 GEMMs, with ConvRot (block Hadamard) rotation before the activations
 are quantized; the MLPs of the last four De-Mix blocks, which lose the most to int8, stay in fp16. A 4 s segment
 takes about 20% less time (2.07 s to 1.65 s on an RTX 5070 Ti, with FA2 on).
@@ -43,7 +43,8 @@ weights are quantized at load instead (round-to-nearest, about 2.5 dB lower). Th
 GPTQ calibration set; the held-out one is the 47 dB.
 `DEFORMER_INT8_GPTQ=0 make start` uses round-to-nearest instead.
 The weights are CC BY-NC 4.0, as an adaptation of Meta's DeFormer-M.
-`DEFORMER_INT8=0 make start` turns it off, `DEFORMER_INT8=0 make download` removes it.
+`DEFORMER_INT8=0 make start` turns it off, `DEFORMER_INT8=0 make download` removes it
+(set it on every download, or the next one installs it again).
 
 ## Usage
 

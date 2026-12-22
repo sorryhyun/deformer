@@ -21,13 +21,15 @@ def test_want_group(monkeypatch, tmp_path):
     assert not tasks.want_group("DEFORMER_X", "mod")
     (tmp_path / ".venv/lib/python3.12/site-packages/mod").mkdir(parents=True)
     assert tasks.want_group("DEFORMER_X", "mod")           # unset: keep what is installed
+    assert tasks.want_group("DEFORMER_X", "other", True)   # unset: installed by default
     monkeypatch.setenv("DEFORMER_X", "0")
     assert not tasks.want_group("DEFORMER_X", "mod")
+    assert not tasks.want_group("DEFORMER_X", "mod", True)
 
 
 def test_optional_groups_exist():
     groups = tomllib.loads((tasks.ROOT / "pyproject.toml").read_text())["dependency-groups"]
-    assert {g for g, _, _ in tasks.OPTIONAL_GROUPS} <= set(groups)
+    assert {g for g, *_ in tasks.OPTIONAL_GROUPS} <= set(groups)
     assert "dev" not in groups                             # uv would install it for everyone
 
 

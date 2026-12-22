@@ -4,7 +4,7 @@ import queue
 import sys
 from pathlib import Path
 
-os.environ["CUDA_VISIBLE_DEVICES"] = ""           # before torch is imported
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"         # before torch is imported; "" would unset it on Windows
 os.environ["DEFORMER_COOKIES_BROWSER"] = "0"      # never look at a real browser
 
 ROOT = Path(__file__).resolve().parent.parent

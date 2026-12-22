@@ -36,7 +36,7 @@ test = ["pytest", "httpx2"]   # httpx2: starlette's TestClient
 fa2-sm120 = [
     "flash-attn @ https://github.com/sorryhyun/flash-attention-fp16/releases/download/261221/flash_attn-2.8.3+sm120.261221-cp310-abi3-linux_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
-# Optional (`DEFORMER_INT8=1 make download`): comfy-kitchen's W8A8 GEMM with ConvRot rotation, from
+# On by default (`DEFORMER_INT8=0 make download` leaves it out): comfy-kitchen's W8A8 GEMM with ConvRot rotation, from
 # sorryhyun/comfy-kitchen (0.2.43+anima.3; sm_75/80/89/120, Linux needs libstdc++ from GCC 13+).
 # app/lowmem.py puts the De-Mix linears on it when it is installed (DEFORMER_INT8=0 at start skips it),
 # with the offline GPTQ weights tasks.py fetches from sorryhyun/deformer-m-int8-gptq when present.
