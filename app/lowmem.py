@@ -15,6 +15,11 @@ from deformer.model.layers import JointAttention
 
 CHUNKS = 4  # split the row axis of every De-Mix attention (and its MLP) into this many pieces
 
+# Autocast dtype of the body (upstream: bf16) and the int8 linears' input/output dtype. fp16 has the same
+# size and speed with 3 more mantissa bits: stems 60 dB SNR from an fp32 pass instead of 44 (int8 off).
+# Its range is smaller (65504); full-scale noise, square waves, DC and a sine at 4x full scale all stay finite.
+BODY_DTYPE = torch.float16
+
 
 def _demix_step(mods, src, dst):
     """Rows src [n, B, K, L, C] through mods (residual, row-local) -> dst [L', B, K, n, C].
@@ -73,6 +78,11 @@ def _decode_group(self, x, levels, k0):
         else:
             x = upsample(x, sizes, sizes_in)
     return x
+
+
+def _body_autocast(self, x: torch.Tensor):
+    """Upstream's autocast between the STFT and the iSTFT, in BODY_DTYPE instead of bf16."""
+    return torch.autocast(x.device.type, dtype=BODY_DTYPE, enabled=x.is_cuda)
 
 
 def _forward_lowmem(self, mix: torch.Tensor, additivity_mask=None):
@@ -152,14 +162,14 @@ def _int8_linear(x: torch.Tensor, weight: torch.Tensor, scale: torch.Tensor, bia
     `gelu` applies a (tanh) GELU to x first, inside the quantizer kernel when group is 256.
     """
     from comfy_kitchen.backends import cuda as ck
-    return ck.int8_linear(x, weight, scale, bias, out_dtype=torch.bfloat16,
+    return ck.int8_linear(x, weight, scale, bias, out_dtype=BODY_DTYPE,
                           convrot=group > 0, convrot_groupsize=group or 256,
                           input_act="gelu_tanh" if gelu else None)
 
 
 @_int8_linear.register_fake
 def _(x, weight, scale, bias, group, gelu):
-    return x.new_empty((*x.shape[:-1], weight.shape[0]), dtype=torch.bfloat16)
+    return x.new_empty((*x.shape[:-1], weight.shape[0]), dtype=BODY_DTYPE)
 
 
 class Int8Linear(torch.nn.Module):
@@ -168,7 +178,7 @@ class Int8Linear(torch.nn.Module):
     Weights are quantized per output channel at load; activations per token at run time. With
     `group` > 0 both sides are first rotated by a block-diagonal Hadamard of that size (ConvRot),
     which spreads outlier channels before quantization; the rotation cancels in the product.
-    The input is cast to bf16 first, as autocast would for the nn.Linear; the output is bf16.
+    The input is cast to BODY_DTYPE first, as autocast would for the nn.Linear; so is the output.
     `gelu` folds the GELU in front of the linear into its quantizer.
     """
 
@@ -185,10 +195,10 @@ class Int8Linear(torch.nn.Module):
         self.group, self.gelu = group, gelu
         self.register_buffer("weight", q.contiguous())
         self.register_buffer("scale", s.reshape(-1).float().contiguous())
-        self.register_buffer("bias", lin.bias.detach().to(torch.bfloat16).contiguous())
+        self.register_buffer("bias", lin.bias.detach().to(BODY_DTYPE).contiguous())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return torch.ops.deformer.int8_linear(x.to(torch.bfloat16), self.weight, self.scale, self.bias,
+        return torch.ops.deformer.int8_linear(x.to(BODY_DTYPE), self.weight, self.scale, self.bias,
                                               self.group, self.gelu)
 
     def extra_repr(self) -> str:
@@ -218,9 +228,9 @@ def enable_int8(model, plan: dict = None, weights=None) -> bool:
     the weights are quantized at load by round-to-nearest with `plan`'s groups.
 
     On when the optional `int8` group is installed, unless DEFORMER_INT8=0. Unlike the other patches
-    here it is not exact: on real songs the stems are 43.3 dB SNR from an fp32 pass, where the bf16
-    path is 44.4 dB (ConvRot is what gets it there: plain int8 gives 37.2 dB).
-    Everything outside the De-Mix blocks stays bf16. Returns whether the swap was made.
+    here it is not exact: on two songs the stems are 51-53 dB SNR from an fp32 pass (round-to-nearest
+    48-49), where the fp16 path without int8 is 60-61 dB.
+    Everything outside the De-Mix blocks stays in BODY_DTYPE. Returns whether the swap was made.
     """
     if os.environ.get("DEFORMER_INT8", "1") != "1" or not torch.cuda.is_available():
         return False
@@ -262,6 +272,7 @@ def enable_int8(model, plan: dict = None, weights=None) -> bool:
 def make_lowmem(model, slot_group: int = 3, int8_weights=None):
     model._slot_group = slot_group
     model.forward = types.MethodType(_forward_lowmem, model)
+    model._body_autocast = types.MethodType(_body_autocast, model)
     model.bottleneck.__class__ = LowMemBottleneck
     enable_fa2(model)
     enable_int8(model, weights=int8_weights)

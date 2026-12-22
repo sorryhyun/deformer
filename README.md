@@ -34,11 +34,11 @@ Linux or Windows, RTX 20-series and newer: `DEFORMER_INT8=1 make download` also 
 [comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) (0.2.43+anima.3; Linux needs libstdc++ from GCC 13+).
 The De-Mix linears then run as int8 GEMMs, with ConvRot (block Hadamard) rotation before the activations
 are quantized. A 4 s segment takes about 25% less time (2.07 s to 1.55 s on an RTX 5070 Ti, with FA2 on).
-Against an fp32 pass the stems are 43.3 dB SNR with the GPTQ weights below, where the bf16 path is 44.4 dB; without the rotation int8 would be 37.2 dB.
+Against an fp32 pass the stems are 51 to 53 dB SNR on two songs with the GPTQ weights below, where the path without int8 is 60 to 61 dB.
 With the int8 group, `make download` also fetches offline GPTQ int8 weights for those linears from
 [sorryhyun/deformer-m-int8-gptq](https://huggingface.co/sorryhyun/deformer-m-int8-gptq); if the fetch fails, the
-weights are quantized at load instead. On the calibration songs the GPTQ weights reach
-43.3 dB (round-to-nearest: 42.0 dB); on one held-out song, 40.0 dB (round-to-nearest: 38.4 dB).
+weights are quantized at load instead (round-to-nearest, 48 to 49 dB). Both songs were in the GPTQ calibration set.
+One held-out song is far more sensitive to rounding: 36 to 38 dB with int8 at any precision tried around it.
 `DEFORMER_INT8_GPTQ=0 make start` uses round-to-nearest instead.
 The weights are CC BY-NC 4.0, as an adaptation of Meta's DeFormer-M.
 `DEFORMER_INT8=0 make start` turns it off, `DEFORMER_INT8=0 make download` removes it.
@@ -64,7 +64,9 @@ m4a / webm without a system ffmpeg) are installed into `.venv` (yt-dlp is upgrad
 
 - `app/lowmem.py`: the released forward decodes all 12 slots at once and runs each De-Mix layer
   over the whole latent (sized for 80 GB GPUs). Here slots are decoded 4 at a time and De-Mix
-  attention / MLP run in chunks. Same math; outputs differ only by bf16 rounding.
+  attention / MLP run in chunks. Same math; outputs differ only by rounding.
+- The model body runs in fp16 instead of bf16: same speed, and the stems are about 60 dB SNR from an fp32 pass
+  instead of 44 dB (without the int8 group).
 - Hot submodules are `torch.compile`d per module (about 2x faster, about half the VRAM).
 
 Speed on an RTX 5070 Ti (16 GB), 3:01 song, overlap 0.25: about 154 s.
