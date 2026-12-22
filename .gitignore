@@ -5,5 +5,5 @@ checkpoints/
 jobs/
 outputs/
 cookies.txt
-# upstream code: cloned separately (see README)
+# upstream code: cloned separately (see detail.md)
 DeFormer/
