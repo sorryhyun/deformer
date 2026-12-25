@@ -1,0 +1,40 @@
+# Precision and speed of the separation path
+
+Measurements behind `app/lowmem.py`, `app/int8_linear.py` and `app/fa2_attention.py`. RTX 5070 Ti, 4 s segments, SNR of
+the stems against an fp32 pass.
+
+How to compare variants: against an fp32 pass, not against bf16, and on 30 or more segments, since any change moves a
+single segment by about ±2 dB. `scripts/int8_gptq.py eval` does this.
+
+## Body dtype: fp16 instead of upstream's bf16
+
+Two songs, four segments each:
+
+| | bf16 body | fp16 body |
+|---|---|---|
+| without int8 | 44.2 / 44.5 dB | 60.3 / 60.8 dB |
+| int8, GPTQ weights | 43.5 / 43.9 dB | 50.8 / 52.7 dB |
+| int8, round-to-nearest weights | | 47.6 / 49.3 dB |
+
+Same speed (1555 vs 1558 ms per segment). bf16 hurt mostly in `fusions.1` and the encoder.
+
+## int8: which linears
+
+- The table above is from before `FLOAT_MLP_BLOCKS`. The MLPs of blocks 8-11 lose the most to int8; keeping them in fp16
+  gains 0.90 ± 0.22 dB over 31 segments of four songs (per-song means 46.9-53.6 dB, without int8 58.0-60.5) for 6% more
+  time (1561 -> 1653 ms per segment). The GPTQ file still holds their codes, unused.
+- ConvRot: only group 256 has a kernel that rotates and quantizes in one pass; smaller groups add a separate rotation
+  matmul. The input widths, 768 (`qkv`, `fc1`) and 3072 (`fc2`), divide by 256. `out` stays unrotated: rotation costs
+  more than it gains there.
+- int8 on `fusions.1` drops the stems to 32 dB. On `fusions.0` it would save another ~4%; its ~0.6 dB cost was measured
+  under the old bf16 body, so re-measure before using it.
+
+## GPTQ weights
+
+- Calibrated on 21 segments of three songs, through the bf16 body; both songs in the table above are among them.
+- One held-out song (きくおはな - 光よ) loses more to int8: 43 dB over ten segments (35-63 dB each), where the fp16 path
+  without int8 is 59 dB. A 254 kbps source instead of a 130 kbps one does not change that.
+
+## FlashAttention
+
+Only the Linux `sm120` wheel has been run with this app; the timing is in `detail.md`.
