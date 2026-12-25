@@ -12,6 +12,7 @@ import math
 import time
 from pathlib import Path
 
+import score
 import torch
 import torch.nn.functional as F
 
@@ -38,6 +39,7 @@ INSTRUMENTS = {
     "keys": ["electric_piano", "organ", "synth_lead", "synth_pad"],
     "strings": ["violin", "viola", "cello", "contrabass", "orchestral_harp", "string_ensemble", "synth_strings"],
 }
+LOUD = 112     # velocity of a stem's loud notes (the 95th percentile)
 QUIET_DB = 20   # stems this far below the loudest one are mostly leftovers of the separation, which come out as noise notes
 
 
@@ -273,32 +275,72 @@ def events(model, part: Part) -> list:
     return list(decode_model_tokens(stream, model._tokenizer._vocab, model._instrument_for_program, model._tokenizer.frame_rate))
 
 
+def velocities(wav: torch.Tensor, notes: list[tuple[float, float, int]], stem: str) -> list[int]:
+    """How hard each note (start, end, pitch) is played, 1-127, from the stem itself: MuScriptor does not predict it.
+
+    Non-negative matrix factorization of the stem's spectrogram with one spectrum per pitch (or drum), which may only
+    sound where the notes say so. That splits chords and drums hit together, where the energy at a note's own
+    frequencies would mix them up; two notes an octave apart that only ever sound together stay ambiguous. A note's
+    level is its pitch's activation just after the onset.
+    """
+    if not notes:
+        return []
+    drums = stem == "drums"
+    n, hop = (1024, 160) if drums else (2048, 160)          # 10 ms frames
+    spec = torch.stft(wav, n, hop, window=torch.hann_window(n, device=wav.device), return_complex=True).abs() + 1e-7
+    bins, frames = spec.shape
+    pitches, row = torch.tensor([p for *_, p in notes], device=wav.device).unique(return_inverse=True)
+    onset = [min(round(a * SR / hop), frames - 1) for a, _, _ in notes]
+    act = torch.zeros(len(pitches), frames, device=wav.device)
+    for k, x, (_, end, _) in zip(row.tolist(), onset, notes):
+        ring = .4 if drums else .2                          # it sounds on after its end, and the window sees it early
+        act[k, max(0, x - n // hop // 4):round((end + ring) * SR / hop) + 1] = 1
+    if drums:                                               # a first guess: the average of the frames with that drum
+        basis = spec @ act.T
+    else:                                                   # a peak at each harmonic, wider for higher ones (inharmonic)
+        f0 = 440 * 2 ** ((pitches - 69) / 12) * n / SR
+        peaks = f0 * torch.arange(1, 21, device=wav.device)[:, None]                       # [harmonics, pitches]
+        off = (torch.arange(bins, device=wav.device)[:, None, None] - peaks) / (1 + .02 * peaks)
+        basis = (torch.exp(-off ** 2) / torch.arange(1, 21, device=wav.device)[:, None]).sum(1) + 1e-4
+    basis /= basis.sum(0)
+    act *= spec.mean()
+    for _ in range(30):                                     # multiplicative updates: a zero in `act` stays zero
+        act *= basis.T @ (spec / (basis @ act + 1e-7))
+        basis *= (spec / (basis @ act + 1e-7)) @ act.T / (act.sum(1) + 1e-9)
+        scale = basis.sum(0) + 1e-9
+        basis /= scale
+        act *= scale[:, None]
+    window = slice(0, 8) if drums else slice(4, 20) if stem in ("vocals", "wind", "strings") else slice(2, 12)
+    db = 20 * torch.log10(torch.stack([act[k, x:][window].amax() if x + window.start < frames else act[k, x]
+                                       for k, x in zip(row.tolist(), onset)]) + 1e-7)
+    # Amplitude goes with the square of the velocity, as in General MIDI, and the loud notes are at LOUD. Each drum
+    # has its own scale: the synth's hi-hat is already quieter than its kick.
+    loud = torch.stack([db[row == k].quantile(.95) for k in range(len(pitches))])[row] if drums else db.quantile(.95)
+    return (LOUD * 10 ** ((db - loud) / 40)).round().clamp(1, 127).int().tolist()
+
+
 def transcribe(model, stems: dict[str, torch.Tensor], mix: torch.Tensor, progress=lambda done, total: None) -> dict:
-    """Mono SR stems and mix -> {"notes": {stem: [[start, end, pitch], ...]}, "midi": {stem or "all": bytes}, "bpm",
-    "dropped": chunks the model got stuck on}."""
-    from muscriptor.events import NoteEndEvent, NoteStartEvent
+    """Mono SR stems and mix -> {"notes": {stem: [[start, end, pitch, velocity], ...]}, "score": what score.py writes
+    files from, "midi": {stem or "all": bytes}, "bpm", "dropped": chunks the model got stuck on}."""
+    from muscriptor.events import NoteEndEvent
     from muscriptor.utils.beats import BeatDetectionError, detect_grid
     with torch.inference_mode():
         parts = [make_part(model, name, wav) for name, wav in stems.items()]
     dropped = decode(model, parts, progress)
-    evs = {p.name: events(model, p) for p in parts}
-    merged = []                                             # note indices are per stem: renumber them
-    for ev in evs.values():
-        starts = {}
-        for e in ev:
-            if isinstance(e, NoteStartEvent):
-                starts[e.index] = e = dataclasses.replace(e, index=len(merged))
-            else:
-                e = NoteEndEvent(e.end_time, starts[e.start_event_index])
-            merged.append(e)
+    rows = {}
+    for p in parts:
+        ends = [(e.start_event, e.end_time) for e in events(model, p) if isinstance(e, NoteEndEvent)]
+        vs = velocities(stems[p.name].to(model._device), [(s.start_time, end, s.pitch) for s, end in ends], p.name)
+        rows[p.name] = sorted([s.start_time, end, s.pitch, v, s.instrument] for (s, end), v in zip(ends, vs))
     try:   # one tempo and one onset correction for all files, so they line up in a DAW
         grid = detect_grid(mix[None], SR, device=str(model._device))
-        grid = grid.with_onset_delay([e.start_time for e in merged if isinstance(e, NoteStartEvent)])
+        grid = dataclasses.asdict(grid.with_onset_delay([r[0] for x in rows.values() for r in x]))
+        grid["beats"] = grid["beats"].tolist()
     except BeatDetectionError as e:
         print(f"no beat grid: {e}", flush=True)
         grid = None
-    midi = {name: model.events_to_midi_bytes(iter(ev), beat_grid=grid) for name, ev in evs.items()}
-    midi["all"] = model.events_to_midi_bytes(iter(merged), beat_grid=grid)
-    notes = {name: sorted([round(e.start_event.start_time, 2), round(e.end_time, 2), e.start_event.pitch]
-                          for e in ev if isinstance(e, NoteEndEvent)) for name, ev in evs.items()}
-    return {"notes": notes, "midi": midi, "bpm": round(grid.bpm, 1) if grid else None, "dropped": dropped}
+    played = {r[4] for x in rows.values() for r in x}
+    data = {"grid": grid, "programs": {i: 128 if i == "drums" else model._program_for_instrument(i) for i in sorted(played)}, "notes": rows}
+    return {"notes": {name: [[round(a, 2), round(b, 2), pitch, v] for a, b, pitch, v, _ in x] for name, x in rows.items()},
+            "score": data, "midi": {name: score.to_midi(data, name) for name in [*rows, "all"]},
+            "bpm": round(grid["bpm"], 1) if grid else None, "dropped": dropped}

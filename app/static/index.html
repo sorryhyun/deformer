@@ -26,13 +26,19 @@
   .transport { display:flex; gap:10px; align-items:center; }
   #seek { flex:1; } #time { font-variant-numeric:tabular-nums; color:var(--dim); min-width:110px; text-align:right; }
   .stem { display:grid; grid-template-columns:110px 34px 34px 90px 1fr 54px 24px 34px; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
+  #stems.notes .stem { grid-template-columns:110px 34px 34px 34px 90px 1fr 54px 20px 20px 34px; }
+  #stems:not(.notes) .xml { display:none; }
+  .check { display:flex; gap:6px; align-items:center; cursor:pointer; } .row .check { color:var(--dim); }
+  #tempo { display:flex; gap:6px; align-items:center; }
+  #stems:not(.notes) .n { display:none; } .stem .n.none { visibility:hidden; }
   .stem.quiet .name { color:var(--dim); }
   .stem .name { font-weight:600; } .stem .db { color:var(--dim); font-size:12px; text-align:right; }
-  .stem button { padding:3px 0; font-size:12px; }
+  .stem button { padding:3px 0; font-size:14px; line-height:1.3; cursor:pointer; }
   .stem button.on.m { background:#c0392b; border-color:#c0392b; } .stem button.on.s { background:#d4a017; border-color:#d4a017; color:#111; }
+  .stem button.on.n, #midiAll.on { background:#34445f; border-color:var(--accent); color:var(--fg); }
   .stem canvas { width:100%; height:34px; display:block; cursor:pointer; }
   .stem a { color:var(--dim); text-decoration:none; text-align:center; } .stem a:hover { color:var(--fg); }
-  #notes { display:flex; gap:10px; align-items:center; margin-top:10px; color:var(--dim); font-size:13px; }
+  #notes { flex-wrap:wrap; display:flex; gap:10px; align-items:center; margin-top:10px; color:var(--dim); font-size:13px; }
   #notes a { color:var(--accent); }
   h2 { font-size:14px; margin:0 0 8px; }
   #jobs { max-height:232px; overflow-y:auto; }
@@ -115,6 +121,7 @@
         <label title="overlap 0.5 · 원본 기본값, 가장 느림"><input type="radio" name="overlap" value="0.5" checked><span>고품질</span></label>
       </div>
       <button id="go" class="primary" disabled>분리 시작</button>
+      <label id="also" class="check hidden" title="분리가 끝나면 바로 stem별 음표를 MIDI와 악보로 만듭니다"><input type="checkbox">채보도 같이</label>
     </div>
     <div class="bar"><div id="prog"></div></div>
     <div id="status">파일을 선택하세요.</div>
@@ -131,7 +138,12 @@
       <input id="seek" type="range" min="0" max="1000" value="0">
       <span id="time">0:00 / 0:00</span>
     </div>
-    <div id="notes" class="hidden"><button id="notesBtn" class="small">채보 (MIDI)</button><span></span><a class="hidden" download="all.mid">전체 MIDI ⬇</a></div>
+    <div id="notes" class="hidden"><button id="notesBtn" class="small">채보 (MIDI)</button><span></span><button id="midiAll" class="small hidden"></button>
+      <div id="tempo" class="hidden" title="마디와 박자를 정하는 빠르기입니다. 두 배나 절반으로 잡혔으면 고치세요. 소리의 빠르기는 그대로입니다.">
+        <button class="small" aria-label="템포 절반으로">½</button><b></b><button class="small" aria-label="템포 두 배로">2×</button>
+        <label class="check" title="MIDI의 음표를 박자 격자에 맞춥니다. 악보는 언제나 맞춥니다."><input type="checkbox">MIDI 박자 맞춤</label>
+      </div>
+      <a id="allMid" class="hidden" download="all.mid">전체 MIDI ⬇</a><a id="allXml" class="hidden" download="all.musicxml">전체 악보 (MusicXML) ⬇</a></div>
     <div id="stems" style="margin-top:12px"></div>
   </div>
 </main>
@@ -168,6 +180,7 @@ $('#go').onclick = async () => {
   $('#go').disabled = true; current = null; closeMixer();
   const fd = new FormData(), url = urlIn.value.trim();
   fd.append('overlap', $('#quality input:checked').value);
+  fd.append('transcribe', canTranscribe && $('#also input').checked);
   if (url) fd.append('url', url); else if (local) fd.append('path', local); else fd.append('file', file);
   $('#status').textContent = url || local ? '요청 중…' : '업로드 중…';
   try {
@@ -396,20 +409,33 @@ async function buildMixer(j) {
     const el = document.createElement('div');
     el.className = 'stem' + (s.rms_db < maxDb - 35 ? ' quiet' : '');
     el.innerHTML = `<span class="name">${s.name}</span>
-      <button class="m" title="mute">M</button><button class="s" title="solo">S</button>
+      <button class="m"></button><button class="s">🎧</button><button class="n">🎹</button>
       <input type="range" min="0" max="1" step="0.01" value="1">
-      <canvas></canvas><span class="db">${s.rms_db} dB</span><a class="mid"></a>
+      <canvas></canvas><span class="db">${s.rms_db} dB</span><a class="mid"></a><a class="xml"></a>
       <a href="${s.url}" download="${s.name}.flac" title="다운로드">⬇</a>`;
     box.appendChild(el);
     const gain = ctx.createGain(); gain.connect(ctx.destination);
-    const t = { s, el, gain, buffer: null, src: null, mute: false, solo: false, vol: 1, canvas: el.querySelector('canvas') };
-    el.querySelector('.m').onclick = e => { t.mute = !t.mute; e.target.classList.toggle('on', t.mute); applyGains(); };
-    el.querySelector('.s').onclick = e => { t.solo = !t.solo; e.target.classList.toggle('on', t.solo); applyGains(); };
+    const dry = ctx.createGain(), wet = ctx.createGain(); dry.connect(gain); wet.connect(gain); wet.gain.value = 0;
+    // dry / wet: the stem and its notes on the synth, both always playing so that switching is seamless
+    const t = { s, el, gain, dry, wet, buffer: null, midi: null, useMidi: false, srcs: [], mute: false, solo: false, vol: 1, canvas: el.querySelector('canvas') };
+    const m = el.querySelector('.m'), solo = el.querySelector('.s'), n = el.querySelector('.n');
+    const label = (b, on, text) => { b.classList.toggle('on', on); b.title = text; b.setAttribute('aria-label', `${s.name}: ${text}`); };
+    const show = t.show = () => {
+      m.textContent = t.mute ? '🔇' : '🔊';
+      label(m, t.mute, t.mute ? '소리 켜기' : '소리 끄기');
+      label(solo, t.solo, t.solo ? '이 소리만 듣기 해제' : '이 소리만 듣기');
+      label(n, t.useMidi, t.useMidi ? '원래 소리로 듣기' : 'MIDI로 듣기 (간단한 신시사이저 소리)');
+      n.classList.toggle('none', !t.notes?.length);
+    };
+    m.onclick = () => { t.mute = !t.mute; show(); applyGains(); };
+    solo.onclick = () => { t.solo = !t.solo; show(); applyGains(); };
+    n.onclick = () => useMidi(t, !t.useMidi);
+    show();
     el.querySelector('input').oninput = e => { t.vol = +e.target.value; applyGains(); };
     t.canvas.onclick = e => { const b = t.canvas.getBoundingClientRect(); seekTo((e.clientX - b.left) / b.width * duration); };
     tracks.push(t);
   }
-  duration = j.duration;
+  duration = j.duration; showMidi();
   notesFor = null; $('#notes').classList.toggle('hidden', !canTranscribe && !j.transcription); showNotes(j.transcription);
   $('#mixer').classList.remove('hidden');
   applyGains(); drawAll();
@@ -432,22 +458,49 @@ let canTranscribe = false, notesFor = null;   // notesFor: the finished transcri
 const busyNotes = t => !!t && ['queued', 'loading', 'running'].includes(t.status);
 fetch('/api/transcribe').then(r => r.json()).then(r => {
   canTranscribe = r.available;
+  $('#also').classList.toggle('hidden', !canTranscribe); $('#also input').checked = !!stored('also');
   $('#notesBtn').classList.toggle('hidden', !canTranscribe);   // a job may be on screen already
   if (canTranscribe && tracks.length) $('#notes').classList.remove('hidden');
 }).catch(() => {});
 function showNotes(t) {
-  const [btn, info, all] = $('#notes').children;
+  const [btn, info] = $('#notes').children;
   btn.classList.toggle('hidden', !canTranscribe); btn.disabled = busyNotes(t);
   btn.textContent = t?.status === 'done' ? '다시 채보' : '채보 (MIDI)';
-  all.classList.toggle('hidden', t?.status !== 'done'); all.href = `/jobs/${current}/all.mid`;
+  bpm = t?.status === 'done' ? t.bpm : null; hasScore = !!t?.score; showFiles(t?.status === 'done');
   info.textContent = !t ? 'stem별 음표를 MIDI로 만듭니다. MuScriptor (CC BY-NC 4.0) · 권리를 가진 음원만 채보하세요.'
     : t.status === 'queued' ? '채보 대기 중…' : t.status === 'loading' ? '채보 모델 불러오는 중…'
     : t.status === 'running' ? `채보 중 ${(100 * t.progress).toFixed(0)}%` + (t.eta ? ` · 남은 시간 ~${fmt(t.eta)}` : '')
     : t.status === 'error' ? '채보 에러: ' + t.error
-    : `음표 ${Object.values(t.notes).reduce((a, b) => a + b, 0)}개` + (t.bpm ? ` · ${t.bpm} BPM` : '') + ` · ${t.elapsed.toFixed(0)}s`
+    : `음표 ${Object.values(t.notes).reduce((a, b) => a + b, 0)}개` + ` · ${t.elapsed.toFixed(0)}s`
       + (t.dropped ? ` · 알아듣지 못한 5초 구간 ${t.dropped}개 제외` : '');
   if (t?.status === 'done' && notesFor !== current + t.elapsed) loadNotes(t);
 }
+// The files are written on request from the saved notes, at the tempo chosen here (kept per job in this browser).
+// Jobs transcribed before that was possible only have the MIDI files of then.
+let bpm = null, hasScore = false;
+const tempo = () => (stored('tempo') || {})[current] || 1;
+function showFiles(done = true) {
+  const score = done && hasScore, scale = tempo(), snap = $('#tempo input').checked;
+  const url = (name, ext) => score ? `/api/jobs/${current}/score/${name}.${ext}?scale=${scale}` + (ext === 'mid' && snap ? '&quantize=true' : '') : `/jobs/${current}/${name}.${ext}`;
+  $('#tempo').classList.toggle('hidden', !score || !bpm);
+  if (bpm) $('#tempo b').textContent = `${+(bpm * scale).toFixed(1)} BPM`;
+  $('#tempo').children[0].disabled = scale <= .25; $('#tempo').children[2].disabled = scale >= 4;
+  $('#allMid').classList.toggle('hidden', !done); $('#allMid').href = url('all', 'mid');
+  $('#allXml').classList.toggle('hidden', !score || !bpm); $('#allXml').href = url('all', 'musicxml');
+  for (const x of tracks) {
+    if (!x.notes?.length) continue;
+    const [mid, xml] = [x.el.querySelector('.mid'), x.el.querySelector('.xml')];
+    mid.textContent = '♪'; mid.title = `MIDI 다운로드 (음표 ${x.notes.length}개)`; mid.href = url(x.s.name, 'mid'); mid.download = x.s.name + '.mid';
+    if (!score || !bpm) continue;
+    xml.textContent = '𝄞'; xml.title = '악보 다운로드 (MusicXML: MuseScore, Sibelius, Finale)'; xml.href = url(x.s.name, 'musicxml'); xml.download = x.s.name + '.musicxml';
+  }
+}
+function setTempo(k) { localStorage.setItem('tempo', JSON.stringify({ ...stored('tempo'), [current]: tempo() * k })); showFiles(); }
+$('#tempo').children[0].onclick = () => setTempo(.5);
+$('#tempo').children[2].onclick = () => setTempo(2);
+$('#tempo input').onchange = () => showFiles();
+$('#also input').onchange = e => localStorage.setItem('also', e.target.checked);
+
 async function loadNotes(t) {
   const token = loadToken, id = current;
   notesFor = id + t.elapsed;
@@ -455,12 +508,106 @@ async function loadNotes(t) {
   try { notes = await (await fetch(`/jobs/${id}/notes.json`, { cache: 'no-cache' })).json(); } catch { notesFor = null; return; }
   if (token !== loadToken) return;
   for (const x of tracks) {
-    x.notes = notes[x.s.name]; x.cache = null;
-    const a = x.el.querySelector('.mid');
-    if (!x.notes) continue;
-    a.textContent = '♪'; a.title = `MIDI 다운로드 (음표 ${x.notes.length}개)`; a.href = `/jobs/${id}/${x.s.name}.mid`; a.download = x.s.name + '.mid';
+    x.notes = notes[x.s.name]; x.cache = null; x.midi = null;
+  }
+  showFiles();
+  if (playing) seekTo(now());                   // drops an earlier transcription's sound
+  for (const x of tracks) await useMidi(x, x.useMidi && !!x.notes?.length);
+}
+
+// ---------- notes as sound (a small synth: the page works offline, without a soundfont) ----------
+// Each stem's notes are rendered once into a buffer that plays next to the stem. h: strength of each harmonic.
+// decay: seconds a struck or plucked C4 rings (lower notes longer); without it the note holds its level.
+const VOICES = {
+  bass:         { h: [1, .6, .35, .2, .1, .05], decay: 1.2 },
+  piano:        { h: [1, .5, .3, .2, .1, .07, .04], decay: 1 },
+  ac_guitar:    { h: [1, .7, .5, .25, .2, .12, .08, .05], decay: .7 },
+  e_guitar:     { h: [1, .8, .7, .5, .4, .3, .2, .15, .1], decay: 1.8 },
+  pitched_perc: { h: [1, 0, 0, .35, 0, 0, 0, 0, .1], decay: .6 },
+  keys:         { h: [1, .4, .3, .1, .1, .05], decay: 3 },
+  vocals:       { h: [1, .5, .25, .12, .06], attack: .03 },
+  wind:         { h: [1, .3, .5, .15, .25, .08, .1], attack: .03 },
+  strings:      { h: [1, .6, .45, .35, .25, .2, .15, .1], attack: .07 },
+};
+const WAVE = 2048;
+const loudness = v => ((v ?? 100) / 127) ** 2;   // of a MIDI velocity; transcriptions made before there were any have none
+function addNotes(out, sr, notes, { h, decay, attack = .004 }) {
+  const waves = {}, release = .08;
+  for (const [a, b, p, vel] of notes) {
+    const f = 440 * 2 ** ((p - 69) / 12), k = Math.min(h.length, Math.floor(sr / 2 / f));   // no harmonic above Nyquist
+    const wave = waves[k] ??= Float32Array.from({ length: WAVE + 1 }, (_, i) =>
+      h.slice(0, k).reduce((v, x, j) => v + x * Math.sin(2 * Math.PI * (j + 1) * i / WAVE), 0));
+    const start = Math.round(a * sr), held = Math.max(b - a, .05) * sr, n = Math.min(held + release * sr, out.length - start);
+    const step = f / sr * WAVE, up = 1 / (attack * sr), down = 1 / (release * sr);
+    const fade = decay ? Math.exp(-1 / (decay * 2 ** ((60 - p) / 24) * sr)) : 1, level = loudness(vel);
+    for (let i = 0, x = 0, e = 1; i < n; i++, e *= fade) {
+      const j = x | 0, v = wave[j] + (wave[j + 1] - wave[j]) * (x - j);
+      out[start + i] += level * v * e * Math.min(1, i * up) * (i > held ? 1 - (i - held) * down : 1);
+      x += step; if (x >= WAVE) x -= WAVE;
+    }
   }
 }
+// General MIDI drum -> [tone Hz, its decay s, its level, noise decay s, its level, times the noise is high-passed, pitch drop]
+function drum(p) {
+  if (p === 35 || p === 36) return [48, .14, 1, .01, .2, 0, 3];
+  if (p === 38 || p === 40) return [185, .07, .5, .09, .5, 1, .5];
+  if (p === 37 || p === 39) return [400, .01, .2, .05, .5, 1, 0];
+  if (p === 42 || p === 44) return [0, 1, 0, .025, .2, 2, 0];
+  if (p === 46) return [0, 1, 0, .15, .2, 2, 0];
+  if ([49, 52, 55, 57].includes(p)) return [0, 1, 0, .5, .25, 2, 0];
+  if ([51, 53, 59].includes(p)) return [3100, .2, .04, .25, .1, 2, 0];
+  if (p >= 41 && p <= 50) return [80 * 2 ** ((p - 41) / 8), .16, .8, .02, .15, 0, .6];
+  return [300 * 2 ** ((p - 60) / 12), .05, .3, .03, .15, 1, 0];
+}
+function addDrums(out, sr, notes) {
+  const hits = {};
+  for (const [a, , p, vel] of notes) {
+    const level = loudness(vel), hit = hits[p] ??= (() => {
+      const [f, toneDecay, tone, noiseDecay, noise, passes, drop] = drum(p);
+      const n = Math.ceil(6 * Math.max(tone && toneDecay, noiseDecay) * sr), white = new Float32Array(n).map(() => Math.random() * 2 - 1);
+      for (let q = 0; q < passes; q++) for (let i = n - 1; i > 0; i--) white[i] = (white[i] - white[i - 1]) / 1.4;
+      let phase = 0;
+      return white.map((w, i) => {
+        const s = i / sr; phase += 2 * Math.PI * f * (1 + drop * Math.exp(-s / .03)) / sr;
+        return tone * Math.sin(phase) * Math.exp(-s / toneDecay) + noise * w * Math.exp(-s / noiseDecay);
+      });
+    })();
+    const start = Math.round(a * sr), n = Math.min(hit.length, out.length - start);
+    for (let i = 0; i < n; i++) out[start + i] += level * hit[i];
+  }
+}
+function renderNotes(t) {
+  const sr = ctx.sampleRate, buffer = ctx.createBuffer(1, Math.ceil(duration * sr), sr), out = buffer.getChannelData(0);
+  if (t.s.name === 'drums') addDrums(out, sr, t.notes); else addNotes(out, sr, t.notes, VOICES[t.s.name] ?? VOICES.piano);
+  let sum = 0, peak = 0;
+  for (const v of out) { sum += v * v; peak = Math.max(peak, Math.abs(v)); }
+  // as loud as the stem it stands in for
+  const g = peak ? Math.min(10 ** (t.s.rms_db / 20) / Math.sqrt(sum / out.length), .9 / peak) : 0;
+  for (let i = 0; i < out.length; i++) out[i] *= g;
+  return buffer;
+}
+async function useMidi(t, on) {
+  const token = loadToken;
+  t.useMidi = on; t.show(); showMidi();
+  if (on && !t.midi) {
+    await new Promise(r => setTimeout(r));      // let the button change first: rendering blocks the page for a moment
+    if (token !== loadToken || !t.useMidi || t.midi || !t.notes?.length) return;
+    t.midi = renderNotes(t);
+    if (playing) { const when = ctx.currentTime + 0.05; play(t, t.midi, t.wet, when, when - startedAt); }
+  }
+  applyGains();
+}
+function showMidi() {
+  const some = tracks.filter(t => t.notes?.length), on = some.length > 0 && some.every(t => t.useMidi), b = $('#midiAll');
+  $('#stems').classList.toggle('notes', some.length > 0); b.classList.toggle('hidden', !some.length);
+  b.classList.toggle('on', on); b.textContent = on ? '🎹 모두 원래 소리로' : '🎹 모두 MIDI로 듣기';
+  return on;
+}
+$('#midiAll').onclick = async () => {
+  const token = loadToken, on = !showMidi();
+  for (const t of tracks) if (token === loadToken && t.notes?.length) await useMidi(t, on);
+};
+
 $('#notesBtn').onclick = async () => {
   const id = current;
   try {
@@ -477,19 +624,25 @@ function applyGains() {
   for (const t of tracks) {
     const g = gainOf(t, anySolo);
     if (ctx) t.gain.gain.setTargetAtTime(g, ctx.currentTime, 0.015);  // short ramp: no clicks
+    if (ctx) for (const [node, on] of [[t.dry, !(t.useMidi && t.midi)], [t.wet, t.useMidi && t.midi]])
+      node.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, 0.015);
     t.audible = g > 0;
   }
 }
 
+function play(t, buffer, gain, when, offset) {
+  const src = ctx.createBufferSource(); src.buffer = buffer; src.connect(gain);
+  src.start(when, offset); t.srcs.push(src);
+}
 function startAt(offset) {
   const when = ctx.currentTime + 0.05;          // schedule slightly ahead so every source starts together
   for (const t of tracks) {
-    const src = ctx.createBufferSource(); src.buffer = t.buffer; src.connect(t.gain);
-    src.start(when, offset); t.src = src;
+    play(t, t.buffer, t.dry, when, offset);
+    if (t.midi) play(t, t.midi, t.wet, when, offset);
   }
   startedAt = when - offset; playing = true; $('#play').textContent = '⏸ 정지';
 }
-function stopSources() { for (const t of tracks) if (t.src) { t.src.stop(); t.src.disconnect(); t.src = null; } }
+function stopSources() { for (const t of tracks) { for (const src of t.srcs) { src.stop(); src.disconnect(); } t.srcs = []; } }
 function stopAll() {
   if (playing) pausedAt = now();
   stopSources(); playing = false;
@@ -532,7 +685,10 @@ function drawAll() {
         o.fillStyle = '#1a1d23b0'; o.fillRect(0, 0, w, h);
         const ps = t.notes.map(x => x[2]), lo = Math.min(...ps), row = h / Math.max(12, Math.max(...ps) - lo + 1);
         o.fillStyle = t.audible ? '#ffd479' : '#77694a';
-        for (const [a, b, p] of t.notes) o.fillRect(a / duration * w, h - (p - lo + 1) * row, Math.max(dpr, (b - a) / duration * w), Math.max(dpr, row));
+        for (const [a, b, p, v] of t.notes) {
+          o.globalAlpha = .3 + .7 * (v ?? 127) / 127;   // softer notes are fainter
+          o.fillRect(a / duration * w, h - (p - lo + 1) * row, Math.max(dpr, (b - a) / duration * w), Math.max(dpr, row));
+        }
       }
       t.cache = off; t.cacheKey = key;
     }

@@ -38,10 +38,11 @@ import soundfile as sf
 import torch
 import torchaudio
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import folders  # noqa: E402
+import score  # noqa: E402
 import transcribe  # noqa: E402
 import youtube  # noqa: E402
 from deformer import load_model  # noqa: E402
@@ -250,6 +251,14 @@ def envelope(x: np.ndarray, bins: int = 600) -> list:
 
 
 def run_job(job_id: str):
+    separate_job(job_id)
+    job = jobs[job_id]
+    if job["status"] == "done" and job.get("then_transcribe") and transcribe.pick_stems(job["stems"]):
+        job["transcription"] = {"status": "queued", "progress": 0.0}   # after result.json is written: a restart must not find it "queued"
+        run_transcription(job_id)
+
+
+def separate_job(job_id: str):
     job = jobs[job_id]
     d = JOBS_DIR / job_id
     print(f"[{job_id}] start: {job['filename']} (overlap {job['overlap']})", flush=True)
@@ -332,8 +341,9 @@ def run_transcription(job_id: str):
         out = transcribe.transcribe(model, dict(zip(names, stems)), mix, progress)
         for name, midi in out["midi"].items():
             (d / f"{name}.mid").write_bytes(midi)
+        (d / "score.json").write_text(json.dumps(out["score"]))
         (d / "notes.json").write_text(json.dumps(out["notes"]))
-        state(status="done", progress=1.0, eta=0, elapsed=round(time.time() - t0, 1), bpm=out["bpm"],
+        state(status="done", progress=1.0, eta=0, elapsed=round(time.time() - t0, 1), bpm=out["bpm"], score=True,
               dropped=out["dropped"], notes={n: len(x) for n, x in out["notes"].items()})
         (d / "result.json").write_text(json.dumps(job))
         print(f"[{job_id}] transcribed in {time.time() - t0:.1f}s: {job['transcription']['notes']}", flush=True)
@@ -366,12 +376,14 @@ def local_only(request: Request):
         raise HTTPException(403, "서버가 실행 중인 PC에서만 사용할 수 있습니다")
 
 
-def new_job(filename: str, overlap: float, **fields) -> tuple[str, Path]:
+def new_job(filename: str, overlap: float, notes: bool = False, **fields) -> tuple[str, Path]:
+    """notes: transcribe the stems right after the separation, if the transcriber is installed."""
     job_id = uuid.uuid4().hex[:12]
     d = JOBS_DIR / job_id
     d.mkdir()
     jobs[job_id] = {"id": job_id, "filename": filename, "model": "m", "overlap": overlap,
-                    "status": "queued", "progress": 0.0, "created": time.time(), **fields}
+                    "status": "queued", "progress": 0.0, "created": time.time(),
+                    "then_transcribe": notes and transcribe.weights() is not None, **fields}
     return job_id, d
 
 
@@ -381,10 +393,10 @@ def check_overlap(overlap: float):
 
 
 @app.post("/api/separate")
-async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5)):
+async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
     check_overlap(overlap)
     ext = Path(file.filename or "x.wav").suffix.lower() or ".wav"
-    job_id, d = new_job(file.filename, overlap, input=f"input{ext}")
+    job_id, d = new_job(file.filename, overlap, notes, input=f"input{ext}")
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
     work.put((run_job, job_id))
@@ -392,13 +404,13 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5))
 
 
 @app.post("/api/separate_local", dependencies=[Depends(local_only)])
-def api_separate_local(path: str = Form(...), overlap: float = Form(0.5)):
+def api_separate_local(path: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
     check_overlap(overlap)
     src = Path(path)
     ext = src.suffix.lower()
     if ext not in folders.AUDIO_EXT or not src.is_file():
         raise HTTPException(400, "파일을 찾을 수 없습니다")
-    job_id, d = new_job(src.name, overlap, input=f"input{ext}")
+    job_id, d = new_job(src.name, overlap, notes, input=f"input{ext}")
     try:
         shutil.copyfile(src, d / f"input{ext}")
     except OSError as e:   # e.g. still being written by another program
@@ -410,12 +422,12 @@ def api_separate_local(path: str = Form(...), overlap: float = Form(0.5)):
 
 
 @app.post("/api/separate_url")
-def api_separate_url(url: str = Form(...), overlap: float = Form(0.5)):
+def api_separate_url(url: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
     url = url.strip()
     check_overlap(overlap)
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "http(s) 링크만 지원합니다")
-    job_id, _ = new_job(url, overlap, url=url, status="downloading")
+    job_id, _ = new_job(url, overlap, notes, url=url, status="downloading")
     # downloads run on their own thread so they never hold up the GPU worker
     threading.Thread(target=fetch_url, args=(job_id,), daemon=True).start()
     return {"id": job_id}
@@ -543,6 +555,28 @@ def api_transcribe(job_id: str):
         job["transcription"] = {"status": "queued", "progress": 0.0}
         work.put((run_transcription, job_id))
     return job["transcription"]
+
+
+@app.get("/api/jobs/{job_id}/score/{name}")
+def api_score(job_id: str, name: str, scale: float = 1, quantize: bool = False):
+    """<stem or "all">.mid or .musicxml, with `scale` beats per detected beat; the sheet music is always quantized."""
+    if scale not in (.25, .5, 1, 2, 4):
+        raise HTTPException(400, "scale must be 0.25, 0.5, 1, 2 or 4")
+    p = (JOBS_DIR / job_id / "score.json").resolve()
+    stem, _, ext = name.rpartition(".")
+    if not p.is_relative_to(JOBS_DIR.resolve()) or not p.exists() or ext not in ("mid", "musicxml"):
+        raise HTTPException(404)
+    data = json.loads(p.read_text())
+    if stem != "all" and stem not in data["notes"]:
+        raise HTTPException(404)
+    if ext == "mid":
+        return Response(score.to_midi(data, stem, scale, quantize), media_type="audio/midi")
+    if not data["grid"]:
+        raise HTTPException(400, "박자를 찾지 못한 곡은 악보로 만들 수 없습니다")
+    title = api_job(job_id).get("filename") or job_id
+    if Path(title).suffix.lower() in folders.AUDIO_EXT:     # not for a video's title, which may hold any dot
+        title = title[:-len(Path(title).suffix)]
+    return Response(score.to_musicxml(data, stem, title, scale), media_type="application/vnd.recordare.musicxml+xml")
 
 
 @app.get("/api/jobs/{job_id}")

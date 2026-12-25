@@ -34,6 +34,23 @@ def test_a_finished_job_is_queued_once(server, client):
     assert client.get("/api/jobs").json()[0]["transcription"]["status"] == "queued"      # an older job without `created`
 
 
+def test_transcribe_with_the_separation(server, client, monkeypatch):
+    done = []
+    monkeypatch.setattr(server, "separate_job", lambda i: server.jobs[i].update(status="done", stems=STEMS))
+    monkeypatch.setattr(server, "run_transcription", done.append)
+    for form in ({"transcribe": "true"}, {}):
+        client.post("/api/separate", files={"file": ("a.wav", b"x")}, data=form)
+        run, job_id = server.work.get_nowait()
+        run(job_id)
+        assert done == ([job_id] if form else []) and ("transcription" in server.jobs[job_id]) == bool(form)
+        done.clear()
+    monkeypatch.setattr(transcribe, "weights", lambda: None)   # not installed: only separated
+    client.post("/api/separate", files={"file": ("a.wav", b"x")}, data={"transcribe": "true"})
+    run, job_id = server.work.get_nowait()
+    run(job_id)
+    assert not done
+
+
 def test_refused(server, client, monkeypatch):
     server.jobs["new"] = {"id": "new", "status": "separating"}
     assert client.post("/api/jobs/new/transcribe").status_code == 400
@@ -44,6 +61,23 @@ def test_refused(server, client, monkeypatch):
     assert server.work.empty()
 
 
+def tone(pitch, start, end, level, seconds=4):
+    t = torch.arange(seconds * transcribe.SR) / transcribe.SR
+    f = 440 * 2 ** ((pitch - 69) / 12)
+    env = torch.where((t >= start) & (t < end), torch.exp(-(t - start) * 2), 0)
+    return level * env * sum(torch.sin(2 * torch.pi * f * h * t) / h for h in (1, 2, 3, 4))
+
+
+def test_velocities_of_a_chord():
+    # C4 and E4 a few Hz apart in the harmonics: the soft one must not take its level from the loud one
+    played = [(.5, 1, 60, 1.0), (.5, 1, 64, .1), (1.5, 2, 60, .1), (1.5, 2, 64, 1.0), (2.5, 3, 60, 1.0), (2.5, 3, 64, 1.0)]
+    wav = sum(tone(p, a, b, level) for a, b, p, level in played)
+    v = transcribe.velocities(wav, [x[:3] for x in played], "piano")
+    assert min(v[0], v[3], v[4], v[5]) > 70 and max(v[1], v[2]) < 60
+    assert transcribe.velocities(wav, [], "piano") == []
+    assert len(transcribe.velocities(torch.zeros(16000), [(.2, .5, 60), (.99, 1.5, 62), (3, 4, 60)], "bass")) == 3
+
+
 def test_run_transcription(server, client, monkeypatch, tmp_path):
     client.post("/api/jobs/abc/transcribe")
     monkeypatch.setattr(server, "load_audio", lambda p: (torch.zeros(2, 44100), 44100))
@@ -52,7 +86,8 @@ def test_run_transcription(server, client, monkeypatch, tmp_path):
     def fake(model, stems, mix, progress):
         assert list(stems) == ["drums", "bass"] and mix.shape == (transcribe.SR,)
         progress(1, 2)
-        return {"notes": {"drums": [[0, 1, 36]], "bass": []}, "midi": {"drums": b"d", "bass": b"b", "all": b"a"}, "bpm": 120.0, "dropped": 0}
+        return {"notes": {"drums": [[0, 1, 36]], "bass": []}, "midi": {"drums": b"d", "bass": b"b", "all": b"a"}, "bpm": 120.0, "dropped": 0,
+                "score": {"grid": None, "programs": {}, "notes": {}}}
     monkeypatch.setattr(transcribe, "transcribe", fake)
     server.run_transcription("abc")
     saved = json.loads((tmp_path / "abc" / "result.json").read_text())["transcription"]

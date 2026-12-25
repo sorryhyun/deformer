@@ -62,9 +62,20 @@ installed by default: the download is 5.5 GB and its weights are gated.
 2. `DEFORMER_TRANSCRIBE=1 make download`. Later downloads keep it; `DEFORMER_TRANSCRIBE=0` removes the package (the
    weights stay in the Hugging Face cache).
 
-A finished job, old ones included, then has a "채보 (MIDI)" button. It writes `<stem>.mid` for each stem and `all.mid`
+"채보도 같이" next to "분리 시작" transcribes right after the separation. A finished job, old ones included, also has a "채보 (MIDI)" button. It writes `<stem>.mid` for each stem and `all.mid`
 with every stem, on one detected tempo, into `jobs/<id>/`, and draws the notes over the waveforms.
 
+The 🎹 button on a stem, or "모두 MIDI로 듣기" for all of them, then plays its notes in place of the stem, at the same
+position and about the same loudness. The sound is a simple synth in the page, for checking the notes, not the
+instruments. Stems without notes keep their own sound.
+
+Each stem (♪, 𝄞) and the whole song can be downloaded as MIDI and as MusicXML, which MuseScore, Sibelius and Finale open.
+
+- ½ and 2× change how the beats are counted (tempo and bar lines), not how fast the music plays: use them when the tempo
+  was detected at half or double speed. "MIDI 박자 맞춤" moves the MIDI notes onto the grid; the sheet music always is.
+- The sheet music is a first draft: one key for the whole song, 4/4 when no meter was found, at most two voices per
+  staff, and no lyrics, chord names or articulations.
+- Jobs transcribed before this existed keep their plain MIDI files; transcribe them again for the rest.
 - A 3:57 song with 8 stems took 69 s on an RTX 5070 Ti, with 9.4 GB of VRAM at the peak. The model is loaded for the
   job and freed after it.
 - Each stem may only produce its own instruments. On a 20 s excerpt of a dense song, transcribing the mix directly gave
@@ -72,7 +83,9 @@ with every stem, on one detected tempo, into `jobs/<id>/`, and draws the notes o
 - Left out: `sitar` (MuScriptor has no such instrument), `sfx`, stems more than 20 dB below the loudest one, and 5 s
   chunks where the model does not stop writing notes.
 - Drums, bass, vocals and piano come out steadier than sustained `keys`, `strings` and `wind`. A part that the
-  separation spreads over two stems shows up in both. There is no velocity: MuScriptor does not predict it.
+  separation spreads over two stems shows up in both. MuScriptor does not
+  predict velocity, so it is measured from the stem: the spectrogram is split over the transcribed notes, and a note's
+  level at its onset becomes its velocity, relative to the loud notes of the stem (of that drum, for drums).
 - The weights are CC BY-NC 4.0, and their terms forbid transcribing music you do not have the rights to.
 
 ## Faster kernels
