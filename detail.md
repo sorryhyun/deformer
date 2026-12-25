@@ -100,6 +100,10 @@ buttons are missing, run `make download` again: transcribers installed before th
   separation spreads over two stems shows up in both. MuScriptor does not
   predict velocity, so it is measured from the stem: the spectrogram is split over the transcribed notes, and a note's
   level at its onset becomes its velocity, relative to the loud notes of the stem (of that drum, for drums).
+- `all.mid` sets each track's volume (CC7) from its stem's loudness; the files of single stems do not.
+- The model's notes are corrected before they are written: a note it wrote for two instruments of a stem is kept once,
+  the bass is one instrument, and a guitar note written as a run of short ones is joined where the stem shows no new
+  stroke. `score.json` keeps the model's own notes under `raw`.
 - The weights are CC BY-NC 4.0, and their terms forbid transcribing music you do not have the rights to.
 
 ## Faster kernels

@@ -102,6 +102,20 @@ def with_velocities(out, notes: list[Note]):
                 m.velocity = want[track.name, m.note].pop(0)   # the same notes in the same order
 
 
+def with_levels(out, notes: list[Note], levels: dict[str, float]):
+    """The stems' loudness as channel volumes: velocities only compare the notes of one stem. The loudest stem is at the
+    usual 100. As with velocity, amplitude goes with the square of the volume."""
+    from mido import Message
+    stem = {n.instrument.replace("_", " "): n.stem for n in notes}
+    loudest = max((levels[s] for s in stem.values()), default=0)
+    for track in out.tracks:
+        for i, m in enumerate(track):
+            if m.type == "program_change":
+                volume = max(1, round(100 * 10 ** ((levels[stem[track.name]] - loudest) / 40)))
+                track.insert(i + 1, Message("control_change", control=7, value=volume, channel=m.channel, time=0))
+                break
+
+
 def to_midi(data: dict, name: str, scale: float = 1, quantize: bool = False) -> bytes:
     from muscriptor.tokenizer.notes import note2note_event, note_event2midi
     from muscriptor.utils import midi as lib
@@ -110,6 +124,8 @@ def to_midi(data: dict, name: str, scale: float = 1, quantize: bool = False) -> 
                           program_names={n.program: n.instrument.replace("_", " ") for n in a.notes},
                           to_tick=lambda beats: round(beats * lib.TICKS_PER_BEAT), tempo_changes=a.tempi, drum_length=lib.DRUM_HIT_BEATS)
     with_velocities(out, a.notes)
+    if name == "all" and data.get("levels"):                # older jobs have none
+        with_levels(out, a.notes, data["levels"])
     buf = io.BytesIO()
     out.save(file=buf)
     return buf.getvalue()

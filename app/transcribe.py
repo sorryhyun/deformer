@@ -13,10 +13,12 @@ import math
 import time
 from pathlib import Path
 
+import cleanup
 import hf
 import score
 import torch
 import torch.nn.functional as F
+import torchaudio
 
 REPO, REV = "MuScriptor/muscriptor-large", "8809fdfbed2affa7ade94a7059e746e3880720e7"
 SR, CHUNK = 16000, 5 * 16000   # what the model was trained on
@@ -350,28 +352,42 @@ def velocities(wav: torch.Tensor, notes: list[tuple[float, float, int]], stem: s
     return (LOUD * 10 ** ((db - loud) / 40)).round().clamp(1, 127).int().tolist()
 
 
-def transcribe(model, stems: dict[str, torch.Tensor], mix: torch.Tensor, progress=lambda done, total: None) -> dict:
-    """Mono SR stems and mix -> {"notes": {stem: [[start, end, pitch, velocity], ...]}, "score": what score.py writes
-    files from, "midi": {stem or "all": bytes}, "bpm", "dropped": chunks the model got stuck on}."""
+def transcribe(model, stems: dict[str, tuple[torch.Tensor, int]], mix: tuple[torch.Tensor, int], progress=lambda done, total: None) -> dict:
+    """Mono stems and mix, each with its own sample rate -> what `finish` returns and "dropped": chunks the model got stuck on."""
     from muscriptor.events import NoteEndEvent
-    from muscriptor.utils.beats import BeatDetectionError, detect_grid
     with torch.inference_mode():
-        parts = [make_part(model, name, wav) for name, wav in stems.items()]
+        parts = [make_part(model, name, resample(*wav)) for name, wav in stems.items()]
     dropped = decode(model, parts, progress)
+    raw = {p.name: sorted([e.start_event.start_time, e.end_time, e.start_event.pitch, e.start_event.instrument]
+                          for e in events(model, p) if isinstance(e, NoteEndEvent)) for p in parts}
+    played = sorted({r[3] for rows in raw.values() for r in rows})
+    programs = {i: 128 if i == "drums" else model._program_for_instrument(i) for i in played}
+    return {**finish(raw, programs, stems, mix, str(model._device)), "dropped": dropped}
+
+
+def resample(wav: torch.Tensor, sr: int) -> torch.Tensor:
+    return torchaudio.functional.resample(wav, sr, SR)
+
+
+def finish(raw: dict[str, list], programs: dict[str, int], stems: dict[str, tuple[torch.Tensor, int]],
+           mix: tuple[torch.Tensor, int], device: str) -> dict:
+    """The model's notes ({stem: [[start, end, pitch, instrument], ...]}) -> {"notes": {stem: [[start, end, pitch, velocity], ...]},
+    "score": what score.py writes files from, "midi": {stem or "all": bytes}, "bpm"}. Does not need the model or a GPU."""
+    from muscriptor.utils.beats import BeatDetectionError, detect_grid
     rows = {}
-    for p in parts:
-        ends = [(e.start_event, e.end_time) for e in events(model, p) if isinstance(e, NoteEndEvent)]
-        vs = velocities(stems[p.name].to(model._device), [(s.start_time, end, s.pitch) for s, end in ends], p.name)
-        rows[p.name] = sorted([s.start_time, end, s.pitch, v, s.instrument] for (s, end), v in zip(ends, vs))
+    for name, notes in raw.items():
+        notes = cleanup.clean(name, notes, *stems[name])
+        vs = velocities(resample(*stems[name]).to(device), [(a, b, pitch) for a, b, pitch, _ in notes], name)
+        rows[name] = sorted([a, b, pitch, v, instrument] for (a, b, pitch, instrument), v in zip(notes, vs))
     try:   # one tempo and one onset correction for all files, so they line up in a DAW
-        grid = detect_grid(mix[None], SR, device=str(model._device))
+        # the mix as it is: beat_this wants 22 kHz, and from the transcriber's 16 kHz it loses the beat of some songs
+        grid = detect_grid(mix[0][None], mix[1], device=device)
         grid = dataclasses.asdict(grid.with_onset_delay([r[0] for x in rows.values() for r in x]))
         grid["beats"] = grid["beats"].tolist()
     except BeatDetectionError as e:
         print(f"no beat grid: {e}", flush=True)
         grid = None
-    played = {r[4] for x in rows.values() for r in x}
-    data = {"grid": grid, "programs": {i: 128 if i == "drums" else model._program_for_instrument(i) for i in sorted(played)}, "notes": rows}
+    data = {"grid": grid, "programs": programs, "levels": {name: cleanup.level(*stems[name]) for name in rows}, "notes": rows, "raw": raw}
     return {"notes": {name: [[round(a, 2), round(b, 2), pitch, v] for a, b, pitch, v, _ in x] for name, x in rows.items()},
             "score": data, "midi": {name: score.to_midi(data, name) for name in [*rows, "all"]},
-            "bpm": round(grid["bpm"], 1) if grid else None, "dropped": dropped}
+            "bpm": round(grid["bpm"], 1) if grid else None}

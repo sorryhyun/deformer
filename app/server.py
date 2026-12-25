@@ -323,9 +323,9 @@ def run_transcription(job_id: str):
     def state(**fields):   # a new dict each time: the event stream compares with the one it sent last
         job["transcription"] = {**job["transcription"], **fields}
 
-    def mono(path: Path) -> torch.Tensor:
+    def mono(path: Path) -> tuple[torch.Tensor, int]:       # as it is: what needs 16 kHz resamples it itself
         wav, sr = load_audio(path)
-        return torchaudio.functional.resample(wav.mean(0), sr, transcribe.SR)
+        return wav.mean(0), sr
 
     try:
         state(status="loading")

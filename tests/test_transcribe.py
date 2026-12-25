@@ -84,7 +84,7 @@ def test_run_transcription(server, client, monkeypatch, tmp_path):
     monkeypatch.setattr(transcribe, "load", lambda *a: None)
 
     def fake(model, stems, mix, progress):
-        assert list(stems) == ["drums", "bass"] and mix.shape == (transcribe.SR,)
+        assert list(stems) == ["drums", "bass"] and mix[0].shape == (44100,) and mix[1] == 44100   # not resampled
         progress(1, 2)
         return {"notes": {"drums": [[0, 1, 36]], "bass": []}, "midi": {"drums": b"d", "bass": b"b", "all": b"a"}, "bpm": 120.0, "dropped": 0,
                 "score": {"grid": None, "programs": {}, "notes": {}}}
