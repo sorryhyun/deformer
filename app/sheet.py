@@ -6,6 +6,7 @@ Verovio would write them in fonts that are not in the PDF (the tempo's note symb
 import importlib.util
 import re
 import threading
+from pathlib import Path
 
 # A4 in mm. The music fills the page between the two bands, whose height is the same on every page (Verovio's pages are).
 TOP, BOTTOM, SIDE = 22, 14, 13
@@ -46,7 +47,10 @@ def engrave(xml: str, scale: int) -> list[str]:
     """One SVG per page."""
     import verovio
     with _lock:
-        tk = verovio.toolkit()
+        tk = verovio.toolkit(False)
+        # Its default path is per thread and set by the import alone, and the server's requests come on many threads
+        if not tk.setResourcePath(str(Path(verovio.__file__).parent / "data")):
+            raise RuntimeError("Verovio's fonts are missing")
         tk.setOptions({"pageWidth": 2100, "pageHeight": 10 * (297 - TOP - BOTTOM), "pageMarginLeft": 10 * SIDE, "pageMarginRight": 10 * SIDE,
                        "pageMarginTop": 20, "pageMarginBottom": 20, "scale": scale, "scaleToPageSize": True, "svgViewBox": True,
                        "header": "none", "footer": "none", "breaks": "auto", "justifyVertically": True})

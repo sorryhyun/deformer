@@ -115,3 +115,18 @@ def test_pdf(monkeypatch):
     (solo, _), (full, pages) = seen
     assert "<metronome>" not in solo and "Pno." not in solo and "Pno." in full
     assert full.index("Pno.") < full.index("Ba.") and all(p.lstrip().startswith("<svg") for p in pages)
+
+
+def test_engrave_on_any_thread():
+    """Verovio's default font path is per thread: only the thread that imported it had one."""
+    pytest.importorskip("muscriptor")
+    pytest.importorskip("verovio")
+    import threading
+
+    import sheet
+    xml, pages = score.to_musicxml(data([(0, 1, 60, 90)]), "piano"), []
+    for _ in range(2):
+        t = threading.Thread(target=lambda: pages.append(sheet.engrave(xml, 100)))
+        t.start()
+        t.join()
+    assert [len(p) for p in pages] == [1, 1]
