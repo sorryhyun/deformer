@@ -25,6 +25,9 @@ From a git clone, run `make download` instead. Run it again after a `git pull`.
 2. Drop an audio file, or paste a YouTube link.
 3. Pick a quality and wait. The 12 stems play on the page and are saved in `jobs/<id>/` as 24-bit FLAC.
 
+With the optional transcriber, a finished job also has a button that writes each stem's notes as MIDI:
+[how to add it](detail.md#midi-transcription-optional).
+
 ## How long it takes
 
 A 2:16 song on an RTX 5070 Ti (Linux):

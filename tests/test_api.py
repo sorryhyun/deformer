@@ -16,7 +16,7 @@ def test_upload_queues_a_job(server, client, tmp_path):
     r = client.post("/api/separate", files={"file": ("Song.WAV", b"data")}, data={"overlap": "0.25"})
     job_id = r.json()["id"]
     assert (tmp_path / job_id / "input.wav").read_bytes() == b"data"
-    assert server.work.get_nowait() == job_id
+    assert server.work.get_nowait() == (server.run_job, job_id)
     j = client.get(f"/api/jobs/{job_id}").json()
     assert (j["status"], j["overlap"], j["filename"], j["queue"]) == ("queued", 0.25, "Song.WAV", 0)
 

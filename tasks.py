@@ -5,6 +5,7 @@
                                  # also the faster kernels, unless their variable is 0: DEFORMER_FA2 (fp16
                                  # FlashAttention, RTX 30-series and newer) and DEFORMER_INT8 (comfy-kitchen's
                                  # int8 GEMM for the De-Mix linears, with its GPTQ weights)
+                                 # DEFORMER_TRANSCRIBE=1 adds MuScriptor (stems -> MIDI, 5.5 GB, gated)
     python tasks.py test         # tests/ (pytest; CPU only, no network, no checkpoint)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0 / DEFORMER_COOKIES_BROWSER=0
 
@@ -105,10 +106,20 @@ def kernel_groups() -> dict[str, bool]:
     return {**{g: g == fa2 for g in FA2_GROUPS.values()}, "int8": want_group("DEFORMER_INT8")}
 
 
-def install_venv():
+def want_transcribe() -> bool:
+    """Only with DEFORMER_TRANSCRIBE=1; once installed, later downloads keep it until DEFORMER_TRANSCRIBE=0."""
+    env = os.environ.get("DEFORMER_TRANSCRIBE")
+    if env is not None:
+        return env == "1"
+    return any((ROOT / ".venv").glob("[Ll]ib/python*/site-packages/muscriptor")) or \
+        (ROOT / ".venv" / "Lib" / "site-packages" / "muscriptor").exists()
+
+
+def install_venv(transcribe: bool):
     """.venv exactly as uv.lock pins it (pyproject.toml), then yt-dlp past the lock: YouTube breaks old releases."""
     # pyproject's default-groups has kernels too (for a plain `uv sync`), so a group left out needs --no-group
-    groups = [a for g, want in kernel_groups().items() for a in ("--group" if want else "--no-group", g)]
+    wanted = {**kernel_groups(), "transcribe": transcribe}
+    groups = [a for g, want in wanted.items() for a in ("--group" if want else "--no-group", g)]
     for cmd in ([uv(), "sync", "--project", ROOT, "--locked", *groups],
                 [uv(), "pip", "install", "--python", VENV_PY, "--upgrade", "yt-dlp[default]"]):
         for attempt in range(3):   # Windows: antivirus often locks uv's freshly written .exe trampolines
@@ -161,11 +172,24 @@ def fetch_int8_weights():
     say("int8 GPTQ weights SHA-256 OK")
 
 
+def fetch_transcriber():
+    """MuScriptor's weights, into the Hugging Face cache. Best effort: without them the page has no transcription."""
+    say("downloading MuScriptor-large (5.5 GB, unless the Hugging Face cache has it)")
+    try:
+        run(VENV_PY, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'app')!r}); import transcribe; transcribe.download()")
+    except subprocess.CalledProcessError:
+        say("could not fetch MuScriptor. Its weights are gated: accept the terms on "
+            "https://huggingface.co/MuScriptor/muscriptor-large , run `uvx hf auth login`, then download again")
+
+
 def cmd_download(_args):
+    transcribe = want_transcribe()   # before install_venv changes what is installed
     fetch_upstream()
-    install_venv()
+    install_venv(transcribe)
     fetch_checkpoint()
     fetch_int8_weights()
+    if transcribe:
+        fetch_transcriber()
     say("done: python tasks.py start  (or make start)")
 
 

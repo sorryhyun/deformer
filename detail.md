@@ -53,6 +53,28 @@ page shows the codec and bitrate it got.
   (it takes precedence).
 - yt-dlp warns that using an account carries some risk of YouTube restricting it.
 
+## MIDI transcription (optional)
+
+[MuScriptor-large](https://huggingface.co/MuScriptor/muscriptor-large) turns the separated stems into MIDI. It is not
+installed by default: the download is 5.5 GB and its weights are gated.
+
+1. Accept the terms on the model page and run `uvx hf auth login`.
+2. `DEFORMER_TRANSCRIBE=1 make download`. Later downloads keep it; `DEFORMER_TRANSCRIBE=0` removes the package (the
+   weights stay in the Hugging Face cache).
+
+A finished job, old ones included, then has a "채보 (MIDI)" button. It writes `<stem>.mid` for each stem and `all.mid`
+with every stem, on one detected tempo, into `jobs/<id>/`, and draws the notes over the waveforms.
+
+- A 3:57 song with 8 stems took 69 s on an RTX 5070 Ti, with 9.4 GB of VRAM at the peak. The model is loaded for the
+  job and freed after it.
+- Each stem may only produce its own instruments. On a 20 s excerpt of a dense song, transcribing the mix directly gave
+  no vocal and no piano notes; the stems gave 52 and 245. Accuracy has not been measured against a score.
+- Left out: `sitar` (MuScriptor has no such instrument), `sfx`, stems more than 20 dB below the loudest one, and 5 s
+  chunks where the model does not stop writing notes.
+- Drums, bass, vocals and piano come out steadier than sustained `keys`, `strings` and `wind`. A part that the
+  separation spreads over two stems shows up in both. There is no velocity: MuScriptor does not predict it.
+- The weights are CC BY-NC 4.0, and their terms forbid transcribing music you do not have the rights to.
+
 ## Faster kernels
 
 `make download` installs both when the card supports them.

@@ -52,6 +52,9 @@ int8 = [
     "comfy-kitchen @ https://github.com/sorryhyun/comfy-kitchen/releases/download/v0.2.43-anima.5/comfy_kitchen-0.2.43%2Banima.5-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "comfy-kitchen @ https://github.com/sorryhyun/comfy-kitchen/releases/download/v0.2.43-anima.6/comfy_kitchen-0.2.43%2Banima.6-cp312-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
+# Off by default (`DEFORMER_TRANSCRIBE=1 make download` adds it): stems -> MIDI, app/transcribe.py. The exact version,
+# since that file uses private parts of it.
+transcribe = ["muscriptor==0.4.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]   # not DeFormer/tests

@@ -27,7 +27,7 @@ def test_local_file_is_copied_and_queued(server, client, tmp_path):
     src.write_bytes(b"data")
     job_id = client.post("/api/separate_local", data={"path": str(src), "overlap": "0"}).json()["id"]
     assert (tmp_path / job_id / "input.mp3").read_bytes() == b"data"
-    assert server.jobs[job_id]["filename"] == "노래.MP3" and server.work.get_nowait() == job_id
+    assert server.jobs[job_id]["filename"] == "노래.MP3" and server.work.get_nowait() == (server.run_job, job_id)
 
 
 def test_local_file_must_be_audio(client, tmp_path):

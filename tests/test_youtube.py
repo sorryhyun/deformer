@@ -85,7 +85,7 @@ def test_download_with_login(server, fetch):
     job, attempts = fetch(browser="Chrome:Profile 1")
     assert attempts == [("chrome", "Profile 1", None, None)]
     assert (job["status"], job["input"], job["source"], job["filename"]) == ("queued", "input.m4a", "mp4a 257 kbps", "Song")
-    assert server.work.get_nowait() == "j"
+    assert server.work.get_nowait() == (server.run_job, "j")
 
 
 def test_no_login_when_off(fetch):

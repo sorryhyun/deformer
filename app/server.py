@@ -42,6 +42,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import folders  # noqa: E402
+import transcribe  # noqa: E402
 import youtube  # noqa: E402
 from deformer import load_model  # noqa: E402
 from lowmem import compile_modules, make_lowmem  # noqa: E402
@@ -104,7 +105,7 @@ async def lifespan(_app):
 
 app = FastAPI(lifespan=lifespan)
 jobs: dict = {}
-work: "queue.Queue[str]" = queue.Queue()
+work: "queue.Queue[tuple]" = queue.Queue()   # (run_job or run_transcription, job id)
 _model = None
 
 
@@ -212,7 +213,7 @@ def fetch_url(job_id: str):
         if not files:
             raise FileNotFoundError("다운로드된 오디오 파일이 없습니다")
         job.update(input=files[0].name, status="queued", progress=0.0, eta=0)
-        work.put(job_id)
+        work.put((run_job, job_id))
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         msg = str(e).removeprefix("ERROR: ")
@@ -302,6 +303,48 @@ def run_job(job_id: str):
         torch.cuda.empty_cache()
 
 
+def run_transcription(job_id: str):
+    """Stems of a finished job -> <stem>.mid, all.mid and notes.json, with MuScriptor loaded only for this."""
+    job = jobs[job_id]
+    d = JOBS_DIR / job_id
+    t0 = time.time()
+
+    def state(**fields):   # a new dict each time: the event stream compares with the one it sent last
+        job["transcription"] = {**job["transcription"], **fields}
+
+    def mono(path: Path) -> torch.Tensor:
+        wav, sr = load_audio(path)
+        return torchaudio.functional.resample(wav.mean(0), sr, transcribe.SR)
+
+    try:
+        state(status="loading")
+        names = transcribe.pick_stems(job["stems"])
+        print(f"[{job_id}] transcribing {', '.join(names)}", flush=True)
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            mix, *stems = ex.map(mono, [d / job["input"], *(d / f"{n}.flac" for n in names)])
+        model = transcribe.load(transcribe.weights(), DEVICE)
+        t = time.time()
+
+        def progress(done, total):
+            state(progress=done / total, eta=(time.time() - t) / done * (total - done))
+
+        state(status="running")
+        out = transcribe.transcribe(model, dict(zip(names, stems)), mix, progress)
+        for name, midi in out["midi"].items():
+            (d / f"{name}.mid").write_bytes(midi)
+        (d / "notes.json").write_text(json.dumps(out["notes"]))
+        state(status="done", progress=1.0, eta=0, elapsed=round(time.time() - t0, 1), bpm=out["bpm"],
+              dropped=out["dropped"], notes={n: len(x) for n, x in out["notes"].items()})
+        (d / "result.json").write_text(json.dumps(job))
+        print(f"[{job_id}] transcribed in {time.time() - t0:.1f}s: {job['transcription']['notes']}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        state(status="error", error=f"{type(e).__name__}: {e}")
+    finally:
+        model = None
+        torch.cuda.empty_cache()
+
+
 def worker():
     try:  # load the model at startup so the first job does not wait for it
         t = time.time()
@@ -310,7 +353,8 @@ def worker():
     except Exception:  # noqa: BLE001 - reported again by the first job
         traceback.print_exc()
     while True:
-        run_job(work.get())
+        run, job_id = work.get()
+        run(job_id)
 
 
 def local_only(request: Request):
@@ -343,7 +387,7 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5))
     job_id, d = new_job(file.filename, overlap, input=f"input{ext}")
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
-    work.put(job_id)
+    work.put((run_job, job_id))
     return {"id": job_id}
 
 
@@ -361,7 +405,7 @@ def api_separate_local(path: str = Form(...), overlap: float = Form(0.5)):
         del jobs[job_id]
         shutil.rmtree(d, ignore_errors=True)
         raise HTTPException(400, f"파일을 읽을 수 없습니다: {e.strerror}") from e
-    work.put(job_id)
+    work.put((run_job, job_id))
     return {"id": job_id}
 
 
@@ -474,8 +518,31 @@ def api_jobs():
             found.append({"created": p.stat().st_mtime, **json.loads(p.read_text())})
         except (OSError, ValueError):   # deleted or cut short: leave it out
             continue
-    keys = ("id", "filename", "status", "progress", "duration", "created")
+    keys = ("id", "filename", "status", "progress", "duration", "created", "transcription")
     return sorted(({k: j.get(k) for k in keys} for j in found), key=lambda j: j["created"], reverse=True)
+
+
+@app.get("/api/transcribe")
+def api_can_transcribe():
+    return {"available": transcribe.weights() is not None}
+
+
+@app.post("/api/jobs/{job_id}/transcribe")
+def api_transcribe(job_id: str):
+    if transcribe.weights() is None:
+        raise HTTPException(400, "채보 모델이 없습니다: DEFORMER_TRANSCRIBE=1 make download")
+    job = api_job(job_id)
+    if job["status"] != "done":
+        raise HTTPException(400, "분리가 끝난 작업만 채보할 수 있습니다")
+    if not transcribe.pick_stems(job["stems"]):
+        raise HTTPException(400, "채보할 stem이 없습니다")
+    if job_id not in jobs:   # from an earlier run: back into this run's table, so the page gets its progress
+        jobs[job_id] = {"created": (JOBS_DIR / job_id / "result.json").stat().st_mtime, **job}
+    job = jobs[job_id]
+    if job.get("transcription", {}).get("status") not in ("queued", "loading", "running"):
+        job["transcription"] = {"status": "queued", "progress": 0.0}
+        work.put((run_transcription, job_id))
+    return job["transcription"]
 
 
 @app.get("/api/jobs/{job_id}")

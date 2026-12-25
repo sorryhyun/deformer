@@ -49,3 +49,15 @@ def test_start_refuses_without_an_install(monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "CKPT", tmp_path / "missing.pt")
     with pytest.raises(SystemExit, match="not installed"):
         tasks.cmd_start([])
+
+
+def test_transcribe_is_opt_in_and_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr(tasks, "ROOT", tmp_path)
+    monkeypatch.delenv("DEFORMER_TRANSCRIBE", raising=False)
+    assert not tasks.want_transcribe()
+    (tmp_path / ".venv" / "lib" / "python3.12" / "site-packages" / "muscriptor").mkdir(parents=True)
+    assert tasks.want_transcribe()
+    monkeypatch.setenv("DEFORMER_TRANSCRIBE", "0")
+    assert not tasks.want_transcribe()
+    pyproject = tomllib.loads((tasks.Path(tasks.__file__).parent / "pyproject.toml").read_text())
+    assert "transcribe" in pyproject["dependency-groups"] and "transcribe" not in pyproject["tool"]["uv"]["default-groups"]
