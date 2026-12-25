@@ -34,6 +34,10 @@ Same speed (1555 vs 1558 ms per segment). bf16 hurt mostly in `fusions.1` and th
 - Calibrated on 21 segments of three songs, through the bf16 body; both songs in the table above are among them.
 - One held-out song (きくおはな - 光よ) loses more to int8: 43 dB over ten segments (35-63 dB each), where the fp16 path
   without int8 is 59 dB. A 254 kbps source instead of a 130 kbps one does not change that.
+- More songs do not help. A new run on 109 segments of seven YouTube songs (~250 kbps, the three above among them; fp16
+  path, 2026-12-25) equals the published weights on Slakh2100, which neither run was calibrated on: 45.8 dB both over 40
+  segments of 20 tracks, difference -0.02 ± 0.43 dB (15 of 40 better). `scripts/slakh_eval.py` on tracks 1-8: SDR 5.2 dB
+  both (-0.002 ± 0.006), onset F1 0.466 -> 0.459 (mean of tracks -0.002 ± 0.005). Not adopted.
 
 ## FlashAttention
 
