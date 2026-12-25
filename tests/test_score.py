@@ -79,7 +79,7 @@ def test_midi_tempo_quantize_and_velocities():
     assert read(scale=.5, quantize=True) == (120, [(0, 60, 30), (240, 60, 110), (360, 64, 70)])
 
 
-def test_score_route(server, tmp_path):
+def test_score_route(server, tmp_path, monkeypatch):
     client = TestClient(server.app)
     (tmp_path / "abc").mkdir()
     (tmp_path / "abc" / "result.json").write_text(json.dumps({"id": "abc", "status": "done", "filename": "Mr. X.mp3"}))
@@ -92,3 +92,26 @@ def test_score_route(server, tmp_path):
     assert client.get("/api/jobs/abc/score/all.mid").content[:4] == b"MThd"
     (tmp_path / "abc" / "score.json").write_text(json.dumps(data([(0, 1, 60, 90)])))
     assert "<work-title>Mr. X</work-title>" in client.get("/api/jobs/abc/score/piano.musicxml").text
+    monkeypatch.setattr(server.sheet, "installed", lambda: False)
+    assert client.get("/api/jobs/abc/score/piano.pdf").status_code == 400
+
+
+def test_pdf(monkeypatch):
+    pytest.importorskip("muscriptor")
+    pytest.importorskip("verovio")
+    pytest.importorskip("typst")
+    import sheet
+    d = data([(i, i + 1, 60 + i % 12, 90) for i in range(60)])
+    d["notes"]["bass"], d["programs"]["electric_bass"] = [[0, 1, 40, 90, "electric_bass"]], 33
+    seen, engrave = [], sheet.engrave
+
+    def spy(xml, scale):
+        seen.append((xml, engrave(xml, scale)))
+        return seen[-1][1]
+    monkeypatch.setattr(sheet, "engrave", spy)
+    for name in ("piano", "all"):       # a title is text, never Typst or XML markup
+        title = '노래 #1 $x$ "[*]" <b> \\ ' + "long " * 40
+        assert sheet.to_pdf(score.to_musicxml(d, name, title), title, name)[:5] == b"%PDF-"
+    (solo, _), (full, pages) = seen
+    assert "<metronome>" not in solo and "Pno." not in solo and "Pno." in full
+    assert full.index("Pno.") < full.index("Ba.") and all(p.lstrip().startswith("<svg") for p in pages)

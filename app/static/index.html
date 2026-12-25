@@ -17,7 +17,7 @@
   .url { display:flex; gap:8px; align-items:center; margin-top:12px; }
   .url span { color:var(--dim); white-space:nowrap; }
   #url { flex:1; min-width:0; }
-  select, button, input[type=number], input[type=url] { background:#23272f; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
+  select, button, input[type=number], input[type=url], input[type=password] { background:#23272f; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
   button:disabled { opacity:.5; }
   .bar { height:8px; background:#23272f; border-radius:4px; overflow:hidden; margin-top:10px; }
@@ -26,8 +26,8 @@
   .transport { display:flex; gap:10px; align-items:center; }
   #seek { flex:1; } #time { font-variant-numeric:tabular-nums; color:var(--dim); min-width:110px; text-align:right; }
   .stem { display:grid; grid-template-columns:110px 34px 34px 90px 1fr 54px 24px 34px; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--line); }
-  #stems.notes .stem { grid-template-columns:110px 34px 34px 34px 90px 1fr 54px 20px 20px 34px; }
-  #stems:not(.notes) .xml { display:none; }
+  #stems.notes .stem { grid-template-columns:110px 34px 34px 34px 90px 1fr 54px 20px 20px 24px 34px; }
+  #stems:not(.notes) :is(.pdf, .xml) { display:none; } .stem .xml { font-size:10px; }
   .check { display:flex; gap:6px; align-items:center; cursor:pointer; } .row .check { color:var(--dim); }
   #tempo { display:flex; gap:6px; align-items:center; }
   #stems:not(.notes) .n { display:none; } .stem .n.none { visibility:hidden; }
@@ -55,6 +55,13 @@
   #logText { height:300px; overflow:auto; margin:8px 0 0; font:12px/1.5 ui-monospace, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere; color:#c3c8d0; }
   .head { display:flex; justify-content:space-between; align-items:center; }
   .yt { position:relative; }
+  dialog { width:min(520px, calc(100vw - 32px)); background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:12px; padding:18px; box-shadow:0 10px 30px #0009; }
+  dialog::backdrop { background:#0009; }
+  dialog p { margin:10px 0 0; color:var(--dim); font-size:13px; } dialog a { color:var(--accent); }
+  dialog ul { list-style:none; margin:12px 0 0; padding:0; } dialog li { display:flex; gap:10px; align-items:baseline; padding:9px 0; border-top:1px solid var(--line); }
+  dialog li .dot { flex:none; margin:0; } dialog li b { flex:none; width:64px; } dialog li > span { flex:1; min-width:0; color:var(--dim); font-size:13px; overflow-wrap:anywhere; }
+  dialog code { display:block; margin-top:6px; padding:8px 10px; background:#23272f; color:var(--fg); border-radius:6px; font:12px/1.5 ui-monospace, Consolas, monospace; user-select:all; }
+  dialog form { display:flex; gap:8px; margin-top:4px; } #hfToken { flex:1; min-width:0; }
   #ytPop { width:340px; max-width:85vw; }
   #ytPop p { margin:0 0 10px; color:var(--dim); font-size:13px; } #ytPop p b { color:var(--fg); }
   #ytPop ol { margin:0 0 10px; padding-left:20px; color:var(--dim); font-size:13px; } #ytPop li { margin-bottom:4px; } #ytPop li b { color:var(--fg); } #ytPop a { color:var(--accent); }
@@ -77,11 +84,33 @@
 <main>
   <header>
     <h1>DeFormer</h1>
-    <button id="logBtn" class="small" aria-expanded="false">로그</button>
+    <div>
+      <button id="modelBtn" class="small hidden" aria-haspopup="dialog"><i class="dot"></i>채보 모델</button>
+      <button id="logBtn" class="small" aria-expanded="false">로그</button>
+    </div>
     <div id="logPop" class="pop hidden">
       <div class="head"><b>서버 로그</b><button id="logClose" class="small" title="닫기 (Esc)">✕</button></div>
       <pre id="logText"></pre>
     </div>
+    <dialog id="model" aria-labelledby="modelTitle">
+      <div class="head"><b id="modelTitle">채보 모델 (MuScriptor)</b><button id="modelClose" class="small" title="닫기 (Esc)">✕</button></div>
+      <ul>
+        <li id="mPkg"><i class="dot"></i><b>패키지</b><span></span></li>
+        <li id="mTok"><i class="dot"></i><b>토큰</b><span></span><button id="hfDel" class="small">토큰 삭제</button></li>
+        <li id="mAcc"><i class="dot"></i><b>접근 권한</b><span></span><button id="hfCheck" class="small">다시 확인</button></li>
+        <li id="mWts"><i class="dot"></i><b>가중치</b><span></span><button id="hfGet" class="small">받기 (5.5 GB)</button></li>
+      </ul>
+      <div id="mBar" class="bar hidden" style="margin:0 0 10px"><div></div></div>
+      <form id="hfForm">
+        <input id="hfToken" type="password" placeholder="hf_…" aria-label="Hugging Face 토큰" autocomplete="off" spellcheck="false" required>
+        <button>토큰 등록</button>
+      </form>
+      <p id="mErr" class="hidden" role="alert" style="color:#ff8a7a"></p>
+      <p>① <a href="https://huggingface.co/MuScriptor/muscriptor-large" target="_blank" rel="noopener noreferrer">모델 페이지</a>에서 약관에 동의하고
+        ② <a href="https://huggingface.co/settings/tokens/new?tokenType=read" target="_blank" rel="noopener noreferrer">Read 토큰을 만들어</a> 위에 등록하세요.
+        만든 토큰은 <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">토큰 설정</a>에서 관리합니다.</p>
+      <p>토큰은 이 PC의 프로젝트 폴더(hf_token)에만 저장되고 Hugging Face에만 보냅니다. 등록하지 않으면 이 PC의 Hugging Face 로그인을 씁니다.</p>
+    </dialog>
   </header>
   <p class="sub">DeFormer-M · 스테레오 음원을 12개 악기 stem으로 분리 (drums · bass · vocals · piano · ac_guitar · e_guitar · wind · pitched_perc · keys · sitar · sfx · strings)</p>
 
@@ -143,7 +172,8 @@
         <button class="small" aria-label="템포 절반으로">½</button><b></b><button class="small" aria-label="템포 두 배로">2×</button>
         <label class="check" title="MIDI의 음표를 박자 격자에 맞춥니다. 악보는 언제나 맞춥니다."><input type="checkbox">MIDI 박자 맞춤</label>
       </div>
-      <a id="allMid" class="hidden" download="all.mid">전체 MIDI ⬇</a><a id="allXml" class="hidden" download="all.musicxml">전체 악보 (MusicXML) ⬇</a></div>
+      <a id="allMid" class="hidden" download="all.mid">전체 MIDI ⬇</a><a id="allPdf" class="hidden" download="all.pdf">전체 악보 (PDF) ⬇</a>
+      <a id="allXml" class="hidden" download="all.musicxml" title="MuseScore, Sibelius, Finale에서 편집할 수 있는 악보 파일">MusicXML ⬇</a></div>
     <div id="stems" style="margin-top:12px"></div>
   </div>
 </main>
@@ -329,6 +359,74 @@ $('#ytFile').onchange = e => {
 $('#ytCheck').onclick = () => youtube('?refresh=true');
 $('#ytDel').onclick = () => youtube('/cookies', { method: 'DELETE' });
 
+// ---------- transcription model: Hugging Face token, access, weights ----------
+const modelDlg = $('#model');
+let setup = {}, setupToken = 0, setupTimer = 0;
+const TOKEN_FROM = { page: '이 페이지에서 등록함', env: '환경 변수 HF_TOKEN', login: '이 PC의 Hugging Face 로그인' };
+const ACCESS = {   // access: [dot, explanation]
+  ok:        ['ok', '받을 수 있습니다'],
+  none:      ['bad', '토큰이 필요합니다'],
+  bad_token: ['bad', ''],
+  gated:     ['bad', '모델 페이지에서 약관에 동의하세요. 이미 했다면 토큰에 gated 저장소 읽기 권한이 없는 것이니 Read 토큰을 쓰세요.'],
+  error:     ['warn', '확인하지 못했습니다.'],
+};
+function drawSetup(checking) {
+  const s = setup, d = s.download, row = (id, dot, text) => { $(id + ' .dot').className = 'dot ' + dot; $(id + ' span').textContent = text; };
+  row('#mPkg', s.installed ? 'ok' : 'bad', s.installed ? '설치됨' : '설치되지 않았습니다. 서버를 끄고 프로젝트 폴더에서 실행하세요:');
+  if (!s.installed) {
+    const code = document.createElement('code'), cmd = 'uv run --no-project --python 3.12 python tasks.py download';
+    code.textContent = s.windows ? `$env:DEFORMER_TRANSCRIBE=1; ${cmd}` : `DEFORMER_TRANSCRIBE=1 ${cmd}`;
+    $('#mPkg span').append(code);
+  }
+  row('#mTok', s.access === 'bad_token' ? 'bad' : s.token ? 'ok' : '', s.token ? TOKEN_FROM[s.token] + (s.user ? ` · ${s.user}` : '') : '없음');
+  const [dot, text] = checking || !s.access ? ['', '확인 중…'] : ACCESS[s.access];
+  row('#mAcc', dot, [text, s.error].filter(Boolean).join(' '));
+  const running = d.status === 'running';
+  row('#mWts', s.weights ? 'ok' : running ? 'warn' : 'bad', running ? `받는 중 ${(100 * d.progress).toFixed(0)}%` : s.weights ? '받아 둠'
+    : d.status === 'error' ? `받지 못했습니다. ${d.error}` : s.installed ? '없음' : '없음 (패키지를 설치할 때 함께 받습니다)');
+  $('#hfDel').classList.toggle('hidden', s.token !== 'page');
+  $('#hfCheck').disabled = !!checking;
+  $('#hfGet').classList.toggle('hidden', !s.installed || s.weights || running); $('#hfGet').disabled = !!checking || s.access !== 'ok';
+  $('#mBar').classList.toggle('hidden', !running); $('#mBar div').style.width = 100 * (d.progress || 0) + '%';
+  $('#modelBtn .dot').className = 'dot ' + (running ? 'warn' : s.weights ? 'ok' : '');
+}
+async function loadSetup(path = 'setup', opts = {}) {
+  const token = ++setupToken, checking = path !== 'setup' && path !== 'download';
+  const fail = m => { $('#mErr').textContent = m; $('#mErr').classList.toggle('hidden', !m); };
+  clearTimeout(setupTimer);
+  if (checking) { fail(''); if (setup.download) drawSetup(true); }
+  let ok = false;
+  try {
+    const r = await fetch('/api/transcribe/' + path, opts);
+    if (r.status === 403) return false;        // opened from another machine
+    if (!r.ok) throw new Error(await errText(r));
+    const s = await r.json();
+    if (token !== setupToken) return true;     // a newer request is on its way
+    setup = checking ? s : { ...setup, ...s }; ok = true;    // without a check: keep what the last one found
+  } catch (e) { if (token === setupToken) fail(e.message); }
+  if (token !== setupToken || !setup.download) return ok;
+  $('#modelBtn').classList.remove('hidden');
+  drawSetup();
+  if (setup.weights !== canTranscribe) checkTranscriber();
+  if (setup.download.status === 'running') setupTimer = setTimeout(loadSetup, 1000);   // only while downloading
+  return ok;
+}
+$('#modelBtn').onclick = () => { modelDlg.showModal(); loadSetup('setup?check=true'); };
+$('#modelClose').onclick = () => modelDlg.close();
+modelDlg.onclick = e => {     // on the backdrop
+  const b = modelDlg.getBoundingClientRect();
+  if (e.target === modelDlg && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) modelDlg.close();
+};
+modelDlg.onclose = () => { $('#hfToken').value = ''; };
+$('#hfForm').onsubmit = async e => {
+  e.preventDefault();
+  const fd = new FormData(); fd.append('token', $('#hfToken').value);
+  if (await loadSetup('token', { method: 'POST', body: fd })) $('#hfToken').value = '';
+};
+$('#hfDel').onclick = () => loadSetup('token', { method: 'DELETE' });
+$('#hfCheck').onclick = () => loadSetup('setup?check=true');
+$('#hfGet').onclick = () => loadSetup('download', { method: 'POST' });
+
 // ---------- local folder (the server pushes a new list as soon as the folder changes) ----------
 const dirSel = $('#dir'), fileSel = $('#localFile'), dirPath = $('#dirPath');
 const ADD = '+', stored = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -380,7 +478,7 @@ fileSel.onchange = () => choose('local', fileSel.value || null);
 document.addEventListener('visibilitychange', watchFolder);
 
 (async () => {
-  youtube();
+  youtube(); loadSetup();
   const r = await fetch('/api/folders');
   if (!r.ok) { $('#logBtn').classList.add('hidden'); return; }   // opened from another machine: no logs or local files
   defaultDirs = await r.json();
@@ -411,7 +509,7 @@ async function buildMixer(j) {
     el.innerHTML = `<span class="name">${s.name}</span>
       <button class="m"></button><button class="s">🎧</button><button class="n">🎹</button>
       <input type="range" min="0" max="1" step="0.01" value="1">
-      <canvas></canvas><span class="db">${s.rms_db} dB</span><a class="mid"></a><a class="xml"></a>
+      <canvas></canvas><span class="db">${s.rms_db} dB</span><a class="mid"></a><a class="pdf"></a><a class="xml"></a>
       <a href="${s.url}" download="${s.name}.flac" title="다운로드">⬇</a>`;
     box.appendChild(el);
     const gain = ctx.createGain(); gain.connect(ctx.destination);
@@ -454,14 +552,16 @@ async function buildMixer(j) {
 }
 
 // ---------- transcription (MuScriptor; the button is there only when it is installed) ----------
-let canTranscribe = false, notesFor = null;   // notesFor: the finished transcription whose notes are on screen
+let canTranscribe = false, canPdf = false, notesFor = null;   // notesFor: the finished transcription whose notes are on screen
 const busyNotes = t => !!t && ['queued', 'loading', 'running'].includes(t.status);
-fetch('/api/transcribe').then(r => r.json()).then(r => {
-  canTranscribe = r.available;
+const checkTranscriber = () => fetch('/api/transcribe').then(r => r.json()).then(r => {
+  canTranscribe = r.available; canPdf = r.pdf;
   $('#also').classList.toggle('hidden', !canTranscribe); $('#also input').checked = !!stored('also');
   $('#notesBtn').classList.toggle('hidden', !canTranscribe);   // a job may be on screen already
   if (canTranscribe && tracks.length) $('#notes').classList.remove('hidden');
+  if (hasScore) showFiles();
 }).catch(() => {});
+checkTranscriber();
 function showNotes(t) {
   const [btn, info] = $('#notes').children;
   btn.classList.toggle('hidden', !canTranscribe); btn.disabled = busyNotes(t);
@@ -486,13 +586,15 @@ function showFiles(done = true) {
   if (bpm) $('#tempo b').textContent = `${+(bpm * scale).toFixed(1)} BPM`;
   $('#tempo').children[0].disabled = scale <= .25; $('#tempo').children[2].disabled = scale >= 4;
   $('#allMid').classList.toggle('hidden', !done); $('#allMid').href = url('all', 'mid');
+  $('#allPdf').classList.toggle('hidden', !score || !bpm || !canPdf); $('#allPdf').href = url('all', 'pdf');
   $('#allXml').classList.toggle('hidden', !score || !bpm); $('#allXml').href = url('all', 'musicxml');
   for (const x of tracks) {
     if (!x.notes?.length) continue;
-    const [mid, xml] = [x.el.querySelector('.mid'), x.el.querySelector('.xml')];
+    const [mid, pdf, xml] = ['.mid', '.pdf', '.xml'].map(c => x.el.querySelector(c));
     mid.textContent = '♪'; mid.title = `MIDI 다운로드 (음표 ${x.notes.length}개)`; mid.href = url(x.s.name, 'mid'); mid.download = x.s.name + '.mid';
     if (!score || !bpm) continue;
-    xml.textContent = '𝄞'; xml.title = '악보 다운로드 (MusicXML: MuseScore, Sibelius, Finale)'; xml.href = url(x.s.name, 'musicxml'); xml.download = x.s.name + '.musicxml';
+    if (canPdf) { pdf.textContent = '𝄞'; pdf.title = '악보 다운로드 (PDF)'; pdf.href = url(x.s.name, 'pdf'); pdf.download = x.s.name + '.pdf'; }
+    xml.textContent = 'XML'; xml.title = '편집용 악보 다운로드 (MusicXML: MuseScore, Sibelius, Finale)'; xml.href = url(x.s.name, 'musicxml'); xml.download = x.s.name + '.musicxml';
   }
 }
 function setTempo(k) { localStorage.setItem('tempo', JSON.stringify({ ...stored('tempo'), [current]: tempo() * k })); showFiles(); }

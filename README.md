@@ -2,6 +2,7 @@
 
 Splits a song into 12 stems (vocals, drums, bass, guitars, piano, ...) in the browser, with
 [facebook/DeFormer](https://huggingface.co/facebook/DeFormer) tuned to run on a 16 GB GPU.
+It can also transcribe the stems to MIDI and sheet music (optional).
 
 ## Install
 
@@ -25,8 +26,21 @@ From a git clone, run `make download` instead. Run it again after a `git pull`.
 2. Drop an audio file, or paste a YouTube link.
 3. Pick a quality and wait. The 12 stems play on the page and are saved in `jobs/<id>/` as 24-bit FLAC.
 
-With the optional transcriber, a finished job also has a button that writes each stem's notes as MIDI:
-[how to add it](detail.md#midi-transcription-optional).
+## Transcription (optional)
+
+[MuScriptor](https://huggingface.co/MuScriptor/muscriptor-large) writes down the notes of each stem. You can listen to
+them on the page and download them as MIDI, as PDF sheet music, or as MusicXML to edit in MuseScore and the like. The sheet
+music is a first draft, not a finished score.
+
+It is a 5.5 GB download whose terms you have to accept on Hugging Face first. To add it, run this in the `deformer` folder:
+
+```bash
+DEFORMER_TRANSCRIBE=1 uv run --no-project --python 3.12 python tasks.py download      # Linux
+$env:DEFORMER_TRANSCRIBE=1; uv run --no-project --python 3.12 python tasks.py download   # Windows (PowerShell)
+```
+
+"채보 모델" at the top right of the page then shows what is still missing, and takes your Hugging Face token.
+More in [detail.md](detail.md#midi-transcription-optional).
 
 ## How long it takes
 
@@ -45,4 +59,4 @@ Starting the server takes up to a minute more, while the model loads and compile
 
 Options, the YouTube login, the faster kernels and what differs from upstream: [detail.md](detail.md).
 
-Model weights are CC-BY-NC 4.0 (non-commercial).
+Model weights, the transcriber's included, are CC-BY-NC 4.0 (non-commercial).

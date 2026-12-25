@@ -385,6 +385,8 @@ test = [
 ]
 transcribe = [
     { name = "muscriptor", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'linux' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80')" },
+    { name = "typst", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'linux' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80')" },
+    { name = "verovio", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'linux' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80') or (sys_platform == 'win32' and extra == 'group-14-deformer-webui-fa2-sm120' and extra == 'group-14-deformer-webui-fa2-sm80')" },
 ]
 
 [package.metadata]
@@ -423,7 +425,11 @@ test = [
     { name = "httpx2" },
     { name = "pytest" },
 ]
-transcribe = [{ name = "muscriptor", specifier = "==0.4.0" }]
+transcribe = [
+    { name = "muscriptor", specifier = "==0.4.0" },
+    { name = "typst", specifier = "==0.15.2" },
+    { name = "verovio", specifier = "==6.5.0" },
+]
 
 [[package]]
 name = "deno"
@@ -1375,6 +1381,18 @@ wheels = [
 ]
 
 [[package]]
+name = "typst"
+version = "0.15.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/f2/50d686fd982bd97d1fccd2b3424ed932165df59f75b32020041d1a85b640/typst-0.15.2.tar.gz", hash = "sha256:4dad10ec2f209e19c2473bbaf294004d5cde885206a6b6c2a6bb5f6c1488e243", size = 73951, upload-time = "2026-11-05T13:47:02.012Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/e1/699c7ed6c3719c7c302ba4fcd164cfadbbff8eccd0708830dc115f12dd7b/typst-0.15.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:99fe0916980cab453e60332125e133c737bf3b76efd325b60d055c551e5887a1", size = 34108350, upload-time = "2026-11-05T13:46:39.053Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/a1/5046344d2a1767ef1af60303c2b23ab4035800f527a4b77ab73f13ae8e93/typst-0.15.2-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8494e91a3d704baeff99257738c63f77ed49a5232fcfe3f8f813b9b3209a996e", size = 35820637, upload-time = "2026-11-05T13:46:52.251Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/77/53c6ccd53ded243954ad886af15133262bc88ad3ab8011840acc7849e35b/typst-0.15.2-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:39f9320f7a07623e90b0a53cc5e913649cf381d2ff7e9293a5bc327831811a36", size = 25688155, upload-time = "2026-11-05T13:46:55.674Z" },
+    { url = "https://files.pythonhosted.org/packages/58/69/c30e8d8fdad3532f730a71f6f251028050f4c09d042da2d52123b73e21f8/typst-0.15.2-cp39-abi3-win_amd64.whl", hash = "sha256:98b69d80bf15ce36528b89e68a83a5af130071865f0bf96e24c118fa114592ec", size = 29629447, upload-time = "2026-11-05T13:46:59.805Z" },
+]
+
+[[package]]
 name = "urllib3"
 version = "2.8.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1414,6 +1432,16 @@ sdist = { url = "https://files.pythonhosted.org/packages/4f/07/10cae3b876535a0b9
 wheels = [
     { url = "https://files.pythonhosted.org/packages/73/a6/9095927cadc099ad7d101027e3a0a02e919d5c6a51ded17a8df5f857c828/uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d4b46b9b381bdab5fcd12b0757a96333c8c89b5ea97613a73b71f9ffef8d9956", size = 4549068, upload-time = "2026-12-08T21:14:17.923Z" },
     { url = "https://files.pythonhosted.org/packages/18/b8/a9f89d7784c419dba179d6d5fe9748e9a08e91ad668b80a4d491c7ab1f63/uvloop-0.24.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:9394e1e3a05af7b0aa4f314b8a27d3dfacae9fcd8784052f20db310faa7da1a6", size = 4413002, upload-time = "2026-12-08T21:14:20.93Z" },
+]
+
+[[package]]
+name = "verovio"
+version = "6.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/0f/3fade962ba15749ac15f40c461ae7aee5060c4ea4013387182dfbade71d0/verovio-6.5.0.tar.gz", hash = "sha256:17b2cf51af782f7f03eb26c3ce367d09f1219c022d097ae595ea2bd8eed36c43", size = 7506272, upload-time = "2026-12-20T16:36:07.518Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a0/19/f8988058157c9047c97e0a0ea88e9ab2f696dcdfe7d13508c634f7b7f7db/verovio-6.5.0-cp310-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a4fc3a699a9014bb449c9afafe0d6d0f07995e9db816f92c9a7201457e252499", size = 8746130, upload-time = "2026-12-20T16:36:01.957Z" },
+    { url = "https://files.pythonhosted.org/packages/55/d6/c11f9029383d3d0ec029e45b0d7a6c9c0740e0a60a3bcd7dfb7d80b628a1/verovio-6.5.0-cp310-abi3-win_amd64.whl", hash = "sha256:d00f51764f47e9a1fd6de57a163ed140b9603703cdd3ea319f02c59da4614c61", size = 5933237, upload-time = "2026-12-20T16:36:05.621Z" },
 ]
 
 [[package]]

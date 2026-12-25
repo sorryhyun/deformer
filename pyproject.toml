@@ -53,8 +53,8 @@ int8 = [
     "comfy-kitchen @ https://github.com/sorryhyun/comfy-kitchen/releases/download/v0.2.43-anima.6/comfy_kitchen-0.2.43%2Banima.6-cp312-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 # Off by default (`DEFORMER_TRANSCRIBE=1 make download` adds it): stems -> MIDI, app/transcribe.py. The exact version,
-# since that file uses private parts of it.
-transcribe = ["muscriptor==0.4.0"]
+# since that file uses private parts of it. verovio and typst make the PDF sheet music (app/sheet.py).
+transcribe = ["muscriptor==0.4.0", "verovio==6.5.0", "typst==0.15.2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]   # not DeFormer/tests

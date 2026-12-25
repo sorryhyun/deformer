@@ -56,7 +56,7 @@ def test_refused(server, client, monkeypatch):
     assert client.post("/api/jobs/new/transcribe").status_code == 400
     assert client.post("/api/jobs/nope/transcribe").status_code == 404
     monkeypatch.setattr(transcribe, "weights", lambda: None)
-    assert client.get("/api/transcribe").json() == {"available": False}
+    assert client.get("/api/transcribe").json()["available"] is False
     assert client.post("/api/jobs/abc/transcribe").status_code == 400
     assert server.work.empty()
 

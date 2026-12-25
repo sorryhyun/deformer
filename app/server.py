@@ -42,7 +42,9 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import folders  # noqa: E402
+import hf  # noqa: E402
 import score  # noqa: E402
+import sheet  # noqa: E402
 import transcribe  # noqa: E402
 import youtube  # noqa: E402
 from deformer import load_model  # noqa: E402
@@ -536,13 +538,46 @@ def api_jobs():
 
 @app.get("/api/transcribe")
 def api_can_transcribe():
-    return {"available": transcribe.weights() is not None}
+    return {"available": transcribe.weights() is not None, "pdf": sheet.installed()}
+
+
+@app.get("/api/transcribe/setup", dependencies=[Depends(local_only)])
+def api_transcribe_setup(check: bool = False):
+    """What the transcriber still needs. Never the token itself. `check` also asks Hugging Face about the token."""
+    return {"installed": transcribe.installed(), "weights": transcribe.weights() is not None, "token": hf.token()[1],
+            "windows": os.name == "nt", "download": hf.download_state(),
+            **(hf.check(transcribe.REPO, "model.safetensors", transcribe.REV) if check else {})}
+
+
+@app.post("/api/transcribe/token", dependencies=[Depends(local_only)])
+def api_transcribe_token(token: str = Form(...)):
+    try:
+        hf.save_token(token)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001 - offline, rate limit, ...
+        raise HTTPException(502, f"Hugging Face에 확인하지 못해 저장하지 않았습니다: {type(e).__name__}") from e
+    return api_transcribe_setup(check=True)
+
+
+@app.delete("/api/transcribe/token", dependencies=[Depends(local_only)])
+def api_transcribe_delete_token():
+    hf.delete_token()
+    return api_transcribe_setup(check=True)
+
+
+@app.post("/api/transcribe/download", dependencies=[Depends(local_only)])
+def api_transcribe_download():
+    if not transcribe.installed():
+        raise HTTPException(400, "채보 패키지가 설치되지 않았습니다")
+    hf.start_download(transcribe.download)
+    return api_transcribe_setup()
 
 
 @app.post("/api/jobs/{job_id}/transcribe")
 def api_transcribe(job_id: str):
     if transcribe.weights() is None:
-        raise HTTPException(400, "채보 모델이 없습니다: DEFORMER_TRANSCRIBE=1 make download")
+        raise HTTPException(400, "채보 모델이 없습니다. 오른쪽 위의 '채보 모델'에서 설치 상태를 확인하세요")
     job = api_job(job_id)
     if job["status"] != "done":
         raise HTTPException(400, "분리가 끝난 작업만 채보할 수 있습니다")
@@ -559,12 +594,12 @@ def api_transcribe(job_id: str):
 
 @app.get("/api/jobs/{job_id}/score/{name}")
 def api_score(job_id: str, name: str, scale: float = 1, quantize: bool = False):
-    """<stem or "all">.mid or .musicxml, with `scale` beats per detected beat; the sheet music is always quantized."""
+    """<stem or "all">.mid, .musicxml or .pdf, with `scale` beats per detected beat; the sheet music is always quantized."""
     if scale not in (.25, .5, 1, 2, 4):
         raise HTTPException(400, "scale must be 0.25, 0.5, 1, 2 or 4")
     p = (JOBS_DIR / job_id / "score.json").resolve()
     stem, _, ext = name.rpartition(".")
-    if not p.is_relative_to(JOBS_DIR.resolve()) or not p.exists() or ext not in ("mid", "musicxml"):
+    if not p.is_relative_to(JOBS_DIR.resolve()) or not p.exists() or ext not in ("mid", "musicxml", "pdf"):
         raise HTTPException(404)
     data = json.loads(p.read_text())
     if stem != "all" and stem not in data["notes"]:
@@ -573,10 +608,15 @@ def api_score(job_id: str, name: str, scale: float = 1, quantize: bool = False):
         return Response(score.to_midi(data, stem, scale, quantize), media_type="audio/midi")
     if not data["grid"]:
         raise HTTPException(400, "박자를 찾지 못한 곡은 악보로 만들 수 없습니다")
+    if ext == "pdf" and not sheet.installed():
+        raise HTTPException(400, "PDF 악보에 필요한 패키지가 없습니다: DEFORMER_TRANSCRIBE=1 make download")
     title = api_job(job_id).get("filename") or job_id
     if Path(title).suffix.lower() in folders.AUDIO_EXT:     # not for a video's title, which may hold any dot
         title = title[:-len(Path(title).suffix)]
-    return Response(score.to_musicxml(data, stem, title, scale), media_type="application/vnd.recordare.musicxml+xml")
+    xml = score.to_musicxml(data, stem, title, scale)
+    if ext == "pdf":
+        return Response(sheet.to_pdf(xml, title, "Full score" if stem == "all" else stem.replace("_", " ")), media_type="application/pdf")
+    return Response(xml, media_type="application/vnd.recordare.musicxml+xml")
 
 
 @app.get("/api/jobs/{job_id}")

@@ -12,6 +12,7 @@ import math
 import time
 from pathlib import Path
 
+import hf
 import score
 import torch
 import torch.nn.functional as F
@@ -43,20 +44,25 @@ LOUD = 112     # velocity of a stem's loud notes (the 95th percentile)
 QUIET_DB = 20   # stems this far below the loudest one are mostly leftovers of the separation, which come out as noise notes
 
 
+def installed() -> bool:
+    return importlib.util.find_spec("muscriptor") is not None
+
+
 def weights() -> Path | None:
     """The downloaded checkpoint in the Hugging Face cache, or None (also when the group is not installed)."""
-    if importlib.util.find_spec("muscriptor") is None:
+    if not installed():
         return None
     from huggingface_hub import try_to_load_from_cache
     p = try_to_load_from_cache(REPO, "model.safetensors", revision=REV)
     return Path(p) if isinstance(p, str) else None
 
 
-def download():
-    """`make download` runs this: the checkpoint (gated: needs a Hugging Face login that accepted its terms) and the beat tracker's."""
+def download(tqdm_class=None):
+    """`make download` and the page run this: the checkpoint (gated: needs a Hugging Face token whose account accepted
+    its terms) and the beat tracker's."""
     from beat_this.inference import load_model
     from huggingface_hub import hf_hub_download
-    hf_hub_download(REPO, "model.safetensors", revision=REV)
+    hf_hub_download(REPO, "model.safetensors", revision=REV, token=hf.token()[0], tqdm_class=tqdm_class)
     load_model("final0", "cpu")
 
 

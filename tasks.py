@@ -179,7 +179,8 @@ def fetch_transcriber():
         run(VENV_PY, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'app')!r}); import transcribe; transcribe.download()")
     except subprocess.CalledProcessError:
         say("could not fetch MuScriptor. Its weights are gated: accept the terms on "
-            "https://huggingface.co/MuScriptor/muscriptor-large , run `uvx hf auth login`, then download again")
+            "https://huggingface.co/MuScriptor/muscriptor-large , then add a token on the page (top right, 채보 모델) "
+            "or run `uvx hf auth login` and download again")
 
 
 def cmd_download(_args):

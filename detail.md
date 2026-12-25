@@ -58,9 +58,15 @@ page shows the codec and bitrate it got.
 [MuScriptor-large](https://huggingface.co/MuScriptor/muscriptor-large) turns the separated stems into MIDI. It is not
 installed by default: the download is 5.5 GB and its weights are gated.
 
-1. Accept the terms on the model page and run `uvx hf auth login`.
-2. `DEFORMER_TRANSCRIBE=1 make download`. Later downloads keep it; `DEFORMER_TRANSCRIBE=0` removes the package (the
-   weights stay in the Hugging Face cache).
+1. `DEFORMER_TRANSCRIBE=1 make download`. Later downloads keep it; `DEFORMER_TRANSCRIBE=0` removes the package (the
+   weights stay in the Hugging Face cache). If you are not logged in to Hugging Face yet, it goes on without the weights.
+2. Start the server and open "채보 모델" (top right). It shows whether the package, the token, the access to the model and
+   the weights are there, and links to the pages for the terms and for a new token.
+3. Accept the terms on the model page, add a Read token, and press "받기".
+
+The token is saved as `hf_token` in the project folder (gitignored), is sent to Hugging Face only, and comes before the
+machine's own login (`HF_TOKEN` or `uvx hf auth login`), which stays as it is and is used when no token was added. Like
+the log, "채보 모델" is only there on the machine running the server.
 
 "채보도 같이" next to "분리 시작" transcribes right after the separation. A finished job, old ones included, also has a "채보 (MIDI)" button. It writes `<stem>.mid` for each stem and `all.mid`
 with every stem, on one detected tempo, into `jobs/<id>/`, and draws the notes over the waveforms.
@@ -69,7 +75,9 @@ The 🎹 button on a stem, or "모두 MIDI로 듣기" for all of them, then play
 position and about the same loudness. The sound is a simple synth in the page, for checking the notes, not the
 instruments. Stems without notes keep their own sound.
 
-Each stem (♪, 𝄞) and the whole song can be downloaded as MIDI and as MusicXML, which MuseScore, Sibelius and Finale open.
+Each stem (♪, 𝄞, XML) and the whole song can be downloaded as MIDI, as PDF sheet music, and as MusicXML, which MuseScore,
+Sibelius and Finale open for editing. The PDF is made on the spot, about 4 s for a full score of 24 pages. If the PDF
+buttons are missing, run `make download` again: transcribers installed before they existed lack two packages.
 
 - ½ and 2× change how the beats are counted (tempo and bar lines), not how fast the music plays: use them when the tempo
   was detected at half or double speed. "MIDI 박자 맞춤" moves the MIDI notes onto the grid; the sheet music always is.

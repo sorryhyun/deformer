@@ -21,6 +21,9 @@ def server(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "jobs", {})
     monkeypatch.setattr(server.youtube, "COOKIES", tmp_path / "no" / "cookies.txt")   # never the real login
     monkeypatch.setattr(server.youtube, "_cached", None)
+    monkeypatch.setattr(server.hf, "TOKEN", tmp_path / "no" / "hf_token")
+    monkeypatch.setattr(server.hf, "_download", {"status": "idle"})
+    monkeypatch.setattr("huggingface_hub.get_token", lambda: None)
     monkeypatch.setattr(server, "LOGIN_ALLOWED", True)
     monkeypatch.setattr(server, "work", queue.Queue())
     return server

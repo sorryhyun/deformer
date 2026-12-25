@@ -122,6 +122,9 @@ TYPES = {96: ("whole", 0, 0), 72: ("half", 1, 0), 48: ("half", 0, 0), 36: ("quar
          18: ("eighth", 1, 0), 12: ("eighth", 0, 0), 6: ("16th", 0, 0), 3: ("32nd", 0, 0), 16: ("quarter", 0, 1), 8: ("eighth", 0, 1)}
 # (sign, line, octave change); guitars and bass are written an octave above where they sound
 CLEFS = {"bass": ("F", 4, -1), "ac_guitar": ("G", 2, -1), "e_guitar": ("G", 2, -1)}
+# in the order of a score's staves -> how the lines after the first name them
+PARTS = {"vocals": "Vo.", "wind": "Wind", "ac_guitar": "A.Gt.", "e_guitar": "E.Gt.", "piano": "Pno.", "keys": "Keys", "strings": "Str.",
+         "bass": "Ba.", "pitched_perc": "Perc.", "drums": "Dr."}
 GRAND = {"piano", "keys", "strings"}                        # two staves, split at middle C
 VOICES = {"vocals": 1, "bass": 1}                           # per staff; others 2
 # General MIDI drum -> (name, step, octave, cross notehead); 35 / 36 / 44 are the feet: the second voice
@@ -302,7 +305,7 @@ def to_musicxml(data: dict, name: str, title: str = "", scale: float = 1) -> str
             here = tempi[int(at // beats)]
             here[:] = [t for t in here if t[0] != at % beats] + [(at % beats, 6e7 / us)]
     listed, body = [], []
-    for k, stem in enumerate(dict.fromkeys(n.stem for n in notes), 1):
+    for k, stem in enumerate(sorted({n.stem for n in notes}, key=list(PARTS).index), 1):
         part, mine = f"P{k}", [n for n in notes if n.stem == stem]
         drums = stem == "drums"
         main, _ = Counter((n.program, n.instrument) for n in mine).most_common(1)[0]
@@ -313,6 +316,7 @@ def to_musicxml(data: dict, name: str, title: str = "", scale: float = 1) -> str
         else:
             sounds = [(f"{part}-I1", main[1].replace("_", " "), f"<midi-program>{main[0] + 1}</midi-program>")]
         listed.append(f'<score-part id="{part}"><part-name>{escape(stem.replace("_", " "))}</part-name>'
+                      f'<part-abbreviation>{PARTS[stem]}</part-abbreviation>'
                       + "".join(f'<score-instrument id="{i}"><instrument-name>{escape(n)}</instrument-name></score-instrument>' for i, n, _ in sounds)
                       + "".join(f'<midi-instrument id="{i}"><midi-channel>{min(channel, 16)}</midi-channel>{s}</midi-instrument>' for i, _, s in sounds)
                       + "</score-part>")
