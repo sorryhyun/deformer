@@ -49,6 +49,8 @@
   header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; position:relative; }
   .small { padding:3px 9px; font-size:12px; color:var(--dim); cursor:pointer; white-space:nowrap; }
   .small:hover { color:var(--fg); }
+  #updBtn.new { border-color:var(--accent); color:var(--fg); }
+  #updNotes { max-height:260px; overflow:auto; margin:12px 0 0; padding:10px 12px; background:#23272f; border-radius:6px; font:12px/1.55 system-ui, sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
   .pop { position:absolute; right:0; top:calc(100% + 6px); z-index:10; background:var(--panel); border:1px solid var(--line);
          border-radius:10px; padding:12px; box-shadow:0 10px 30px #0009; }
   #logPop { top:32px; width:min(640px, 100%); }
@@ -85,6 +87,7 @@
   <header>
     <h1>DeFormer</h1>
     <div>
+      <button id="updBtn" class="small hidden" aria-haspopup="dialog"><i class="dot"></i><span></span></button>
       <button id="modelBtn" class="small hidden" aria-haspopup="dialog"><i class="dot"></i>채보 모델</button>
       <button id="logBtn" class="small" aria-expanded="false">로그</button>
     </div>
@@ -92,6 +95,15 @@
       <div class="head"><b>서버 로그</b><button id="logClose" class="small" title="닫기 (Esc)">✕</button></div>
       <pre id="logText"></pre>
     </div>
+    <dialog id="upd" aria-labelledby="updTitle">
+      <div class="head"><b id="updTitle">업데이트</b><button id="updClose" class="small" title="닫기 (Esc)">✕</button></div>
+      <p id="updMsg" role="status"></p>
+      <p id="updErr" class="hidden" role="alert" style="color:#ff8a7a"></p>
+      <pre id="updNotes" class="hidden" tabindex="0" aria-label="릴리즈 노트"></pre>
+      <p id="updHand" class="hidden">이 설치는 버튼으로 업데이트할 수 없습니다. 서버를 끄고 프로젝트 폴더에서 실행하세요:<code></code></p>
+      <div class="row"><button id="updGo" class="primary hidden">지금 업데이트</button><button id="updCheck" class="small">다시 확인</button>
+        <a id="updLink" class="hidden" target="_blank" rel="noopener noreferrer">GitHub에서 보기</a></div>
+    </dialog>
     <dialog id="model" aria-labelledby="modelTitle">
       <div class="head"><b id="modelTitle">채보 모델 (MuScriptor)</b><button id="modelClose" class="small" title="닫기 (Esc)">✕</button></div>
       <ul>
@@ -308,6 +320,13 @@ function popup(btn, pop, onToggle = () => {}) {
   addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
   return set;
 }
+function closable(dlg, btn) {     // a <dialog>: by its button or a click on the backdrop (Esc works by itself)
+  btn.onclick = () => dlg.close();
+  dlg.onclick = e => {
+    const b = dlg.getBoundingClientRect();
+    if (e.target === dlg && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) dlg.close();
+  };
+}
 let logEvents = null;
 const setLog = popup($('#logBtn'), $('#logPop'), open => {
   if (logEvents) { logEvents.close(); logEvents = null; }
@@ -323,6 +342,54 @@ const setLog = popup($('#logBtn'), $('#logPop'), open => {
   };
 });
 $('#logClose').onclick = () => setLog(false);
+
+// ---------- update: a new release on GitHub, installed by `tasks.py start` while the server is down ----------
+const updDlg = $('#upd');
+let upd = {}, updating = false;
+function drawUpdate(error = '') {
+  const u = upd, show = (id, on) => $(id).classList.toggle('hidden', !on);
+  $('#updBtn').classList.toggle('new', !!u.newer || updating);
+  $('#updBtn .dot').className = 'dot ' + (updating ? 'warn' : u.failed || error ? 'bad' : u.newer ? 'ok' : '');
+  $('#updBtn span').textContent = updating ? '업데이트 중…' : u.newer ? `업데이트 ${u.latest}` : u.version || '업데이트';
+  $('#updMsg').textContent = updating ? `${u.latest} 설치 중… 끝나면 서버가 다시 켜지고 페이지가 새로고침됩니다. 받을 것이 많으면 몇 분 이상 걸리며, 진행 상황은 DeFormer를 켠 터미널 창에 나옵니다. 그 창을 닫지 마세요.`
+    : u.newer ? `새 릴리즈: ${u.latest} · 지금 버전: ${u.version}. 작업 결과, 모델, 토큰은 그대로 남습니다.`
+    : `지금 버전: ${u.version || '알 수 없음'}` + (u.latest ? u.version ? ' · 최신 버전입니다.' : ` · 최신 릴리즈: ${u.latest}` : '');
+  const err = error || (u.failed ? `지난 업데이트에 실패해 이전 버전으로 되돌렸습니다: ${u.failed}` : u.error ? `새 릴리즈를 확인하지 못했습니다. ${u.error}` : '');
+  $('#updErr').textContent = err; show('#updErr', err && !updating);
+  $('#updNotes').textContent = u.notes || ''; show('#updNotes', u.newer && u.notes);
+  $('#updHand code').textContent = u.command; show('#updHand', u.newer && u.command);
+  show('#updGo', u.newer && !u.command); $('#updGo').disabled = $('#updCheck').disabled = updating;
+  show('#updLink', u.url); if (u.url) $('#updLink').href = u.url;
+}
+async function checkUpdate(refresh) {
+  try {
+    const r = await fetch('/api/update' + (refresh ? '?refresh=true' : ''));
+    if (r.status === 403) return;                // opened from another machine
+    if (!r.ok) throw new Error(await errText(r));
+    upd = await r.json(); drawUpdate();
+    if (upd.failed && stored('updFailed') !== upd.boot) {      // once: the page was reloaded after the attempt
+      localStorage.setItem('updFailed', JSON.stringify(upd.boot)); updDlg.showModal();
+    }
+  } catch (e) { drawUpdate(e.message); }
+  $('#updBtn').classList.remove('hidden');
+}
+$('#updBtn').onclick = () => updDlg.showModal();
+closable(updDlg, $('#updClose'));
+$('#updCheck').onclick = async () => { $('#updCheck').disabled = true; $('#updMsg').textContent = '확인 중…'; await checkUpdate(true); $('#updCheck').disabled = false; };
+$('#updGo').onclick = async () => {
+  const boot = upd.boot;
+  updating = true; drawUpdate();
+  try {
+    const r = await fetch('/api/update', { method: 'POST' });
+    if (!r.ok) throw new Error(await errText(r));
+  } catch (e) { updating = false; return drawUpdate(e.message); }
+  for (const es of [jobEvents, logEvents, folderEvents]) es?.close();     // no reconnecting while it is down
+  for (;;) {                                     // until another server answers: the new version, or the old one with `failed`
+    await new Promise(r => setTimeout(r, 2000));
+    try { const r = await fetch('/api/update'); if (r.ok && (await r.json()).boot !== boot) return location.reload(); } catch { /* still down */ }
+  }
+};
+checkUpdate();
 
 // ---------- YouTube login ----------
 const setYt = popup($('#ytBtn'), $('#ytPop'));
@@ -412,11 +479,7 @@ async function loadSetup(path = 'setup', opts = {}) {
   return ok;
 }
 $('#modelBtn').onclick = () => { modelDlg.showModal(); loadSetup('setup?check=true'); };
-$('#modelClose').onclick = () => modelDlg.close();
-modelDlg.onclick = e => {     // on the backdrop
-  const b = modelDlg.getBoundingClientRect();
-  if (e.target === modelDlg && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) modelDlg.close();
-};
+closable(modelDlg, $('#modelClose'));
 modelDlg.onclose = () => { $('#hfToken').value = ''; };
 $('#hfForm').onsubmit = async e => {
   e.preventDefault();

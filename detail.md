@@ -14,6 +14,12 @@ replaced files, with any edits of yours, are in `.previous/` until the next upda
 `DEFORMER_FA2=0` / `DEFORMER_INT8=0` have to be given again. A git clone, a folder that is not a DeFormer install, or
 one whose server is running is refused.
 
+The version button at the top right of the page does the same without the installer. It asks GitHub for the latest release
+when the page opens (once an hour at most; `DEFORMER_UPDATE_CHECK=0` turns that off) and shows its notes. "지금 업데이트"
+stops the server, and `tasks.py start`, still running in its terminal window, replaces the files, runs `tasks.py download`
+and starts the server again on the same port. If a step fails, the old version is put back and the page says why. It refuses
+while a job is running, works only on the machine running the server, and in a git clone only shows the commands.
+
 Dependencies are locked in `uv.lock`; torch is 2.16 + CUDA 13.5. On Windows `triton-windows` is installed for
 torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
 

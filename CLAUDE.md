@@ -27,6 +27,10 @@ make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline,
 - `fa2-sm120` (RTX 50) and `fa2-sm80` (RTX 30 / 40) conflict; `tasks.py` picks one by the card. A plain `uv sync` cannot, and installs `fa2-sm120` and `int8`.
 - `muscriptor` is pinned exactly because `transcribe.py` and `score.py` use its private parts.
 - `install.sh` and `install.ps1` must stay in sync. An update replaces every top-level entry of the release, so user data must never share a top-level name with a tracked file.
+- The page's update button (`app/release.py`, `update` in `tasks.py`) replaces files as the installers do: keep it in sync with
+  them too. The server exits with `release.EXIT_CODE` and its parent, `tasks.py start`, updates and restarts it.
+- The version is the git tag: GitHub writes it into `app/version.txt` (`export-subst`) when it packs an archive. Tags must be
+  `vX.Y.Z`; there is no number to bump.
 - The model weights and the GPTQ weights made from them (HF `sorryhyun/deformer-m-int8-gptq`) are CC BY-NC 4.0 and must not be relicensed.
 
 ## Architecture

@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+# GitHub writes the release's tag into it when it packs an archive (once per archive, so into one file only)
+app/version.txt export-subst

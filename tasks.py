@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 import zipfile
@@ -68,7 +69,6 @@ def fetch_upstream():
         if not stamp.exists() or stamp.read_text().strip() == UPSTREAM_REV:
             return   # pinned, or an older `git clone` checkout: left alone
         say(f"UPSTREAM_REV changed, replacing {UPSTREAM_DIR.name}/")
-        shutil.rmtree(UPSTREAM_DIR)
     url = f"https://github.com/{UPSTREAM_REPO}/archive/{UPSTREAM_REV}.zip"
     say(f"downloading {url}")
     with urllib.request.urlopen(url) as r:
@@ -77,6 +77,8 @@ def fetch_upstream():
     shutil.rmtree(tmp, ignore_errors=True)
     z.extractall(tmp)
     (top,) = [p for p in tmp.iterdir() if p.is_dir()]   # DeFormer-<sha>/
+    if UPSTREAM_DIR.exists():      # only now: a failed download leaves the old one
+        shutil.rmtree(UPSTREAM_DIR)
     top.rename(UPSTREAM_DIR)
     tmp.rmdir()
     stamp.write_text(UPSTREAM_REV + "\n")
@@ -211,6 +213,29 @@ def port_free(host, port):
             return False
 
 
+def update(release) -> str:
+    """Install the latest release over this one, with the server stopped. Returns why it failed, with the old version put back, or ''."""
+    download = (sys.executable, ROOT / "tasks.py", "download")     # whichever tasks.py is in place by then
+    try:
+        tag = release.latest()["latest"]
+        say(f"updating {release.version()} to {tag}")
+        restore = release.replace_files(release.download(tag))
+        try:
+            run(*download)
+        except BaseException:      # Ctrl+C too
+            say("update failed, putting the old version back")
+            restore()
+            raise
+    except Exception as e:  # noqa: BLE001 - shown on the page
+        traceback.print_exc()
+        if isinstance(e, subprocess.CalledProcessError):     # it may have changed .venv or DeFormer/ before it failed
+            subprocess.run([str(c) for c in download])
+            return "tasks.py download failed, see the terminal window"
+        return f"{type(e).__name__}: {e}"
+    say(f"updated to {tag}")
+    return ""
+
+
 def cmd_start(_args):
     if not VENV_PY.exists() or not CKPT.exists():
         sys.exit("not installed: run `python tasks.py download` (or make download) first")
@@ -235,9 +260,17 @@ def cmd_start(_args):
 
     if os.environ.get("OPEN", "1") == "1":
         threading.Thread(target=open_when_up, daemon=True).start()
-    env = {**os.environ, "HOST": host, "PORT": port}
+    sys.path.append(str(ROOT / "app"))
+    import release      # before an update replaces it
+    env = {**os.environ, "HOST": host, "PORT": port, "DEFORMER_CAN_UPDATE": "1"}
     try:
-        sys.exit(subprocess.call([str(VENV_PY), str(ROOT / "app" / "server.py")], env=env))
+        code = subprocess.call([str(VENV_PY), str(ROOT / "app" / "server.py")], env=env)
+        if code == release.EXIT_CODE:      # the page's update button
+            error = update(release)
+            # the tasks.py that is there now, on the same port: the page waits for it and reloads
+            code = subprocess.call([sys.executable, str(ROOT / "tasks.py"), "start"],
+                                   env={**os.environ, "HOST": host, "PORT": port, "OPEN": "0", "DEFORMER_UPDATE_ERROR": error})
+        sys.exit(code)
     except KeyboardInterrupt:
         pass
 

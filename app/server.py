@@ -43,6 +43,7 @@ from fastapi.staticfiles import StaticFiles
 
 import folders  # noqa: E402
 import hf  # noqa: E402
+import release  # noqa: E402
 import score  # noqa: E402
 import sheet  # noqa: E402
 import transcribe  # noqa: E402
@@ -110,6 +111,9 @@ app = FastAPI(lifespan=lifespan)
 jobs: dict = {}
 work: "queue.Queue[tuple]" = queue.Queue()   # (run_job or run_transcription, job id)
 _model = None
+_uvicorn = None      # the running server, when this file is the program
+_updating = False    # leave with release.EXIT_CODE
+BOOT = uuid.uuid4().hex   # tells the page that the server it talks to is a new one
 
 
 def get_model():
@@ -475,6 +479,27 @@ async def api_logs(request: Request):
     return sse(gen())
 
 
+@app.get("/api/update", dependencies=[Depends(local_only)])
+def api_update_status(refresh: bool = False):
+    return {**release.status(refresh), "boot": BOOT}
+
+
+@app.post("/api/update", dependencies=[Depends(local_only)])
+def api_update():
+    """Stop the server; `tasks.py start` then installs the latest release and starts it again."""
+    global _updating
+    if release.command():
+        raise HTTPException(400, "이 설치는 버튼으로 업데이트할 수 없습니다")
+    if not release.status()["newer"]:
+        raise HTTPException(400, "새 릴리즈가 없습니다")
+    if (hf.download_state()["status"] == "running" or any(
+            j["status"] not in ("done", "error") or j.get("transcription", {}).get("status") in ("queued", "loading", "running")
+            for j in list(jobs.values()))):
+        raise HTTPException(409, "진행 중인 작업이 있습니다. 끝난 뒤에 업데이트하세요")
+    _updating = _uvicorn.should_exit = True
+    return {}
+
+
 @app.get("/api/folders", dependencies=[Depends(local_only)])
 def api_folders():
     return folders.defaults()
@@ -641,6 +666,16 @@ app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8417)),
-                access_log=False,              # would flood the page's log
-                timeout_graceful_shutdown=2)   # event streams stay open: do not wait for them on Ctrl+C
+    _uvicorn = uvicorn.Server(uvicorn.Config(
+        app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8417)),
+        access_log=False,                # would flood the page's log
+        timeout_graceful_shutdown=2))    # event streams stay open: do not wait for them on Ctrl+C
+    try:
+        _uvicorn.run()
+    except KeyboardInterrupt:
+        pass
+    if _updating:
+        sys.stdout.flush()
+        os._exit(release.EXIT_CODE)      # the worker may be in the middle of loading the model: a crash there would hide the code
+    if not _uvicorn.started:
+        sys.exit(3)
