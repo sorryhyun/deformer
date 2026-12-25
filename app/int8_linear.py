@@ -96,7 +96,7 @@ def enable_int8(model, dtype: torch.dtype, plan: dict = None, weights=None) -> b
         from comfy_kitchen.backends import cuda as ck
     except ImportError:
         return False
-    if not ck._EXT_AVAILABLE:   # it imports even when its native library does not load, e.g. libstdc++ older than GCC 13's
+    if not ck._EXT_AVAILABLE:   # it imports even when its native library does not load
         print("comfy-kitchen's CUDA library did not load; the De-Mix linears stay in fp16", flush=True)
         return False
     plan = {**INT8_PLAN, **(plan or {})}

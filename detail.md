@@ -70,8 +70,8 @@ Windows.
 
 ### int8 linears (RTX 20-series and newer)
 
-[comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) 0.2.43+anima.3, on Linux and Windows. Linux needs
-libstdc++ from GCC 13+, else the model stays in fp16. The De-Mix linears run as int8 GEMMs, with ConvRot (block
+[comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) 0.2.43, `anima.5` on Linux and `anima.6` on Windows. Linux
+needs glibc 2.28+. The De-Mix linears run as int8 GEMMs, with ConvRot (block
 Hadamard) rotation before the activations are quantized; the MLPs of the last four De-Mix blocks, which lose the most
 to int8, stay in fp16.
 
