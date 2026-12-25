@@ -92,16 +92,17 @@ def put(parent, key, mod):
 
 
 def build(int8: bool, weights=None, fp32=False):
-    """A model patched as the server's. With int8, all 72 linears are swapped (FLOAT_MLP_BLOCKS is ignored)."""
+    """A model patched as the server's. With int8, all 72 linears are swapped (FLOAT_MLP_BLOCKS and FLOAT_ATTN are ignored)."""
     os.environ["DEFORMER_INT8"] = "1" if int8 else "0"
     os.environ["DEFORMER_INT8_GPTQ"] = "1" if weights else "0"
     os.environ["DEFORMER_FA2"] = "0" if fp32 else "1"
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = not fp32
-    keep, int8_linear.FLOAT_MLP_BLOCKS = int8_linear.FLOAT_MLP_BLOCKS, frozenset()
+    keep = int8_linear.FLOAT_MLP_BLOCKS, int8_linear.FLOAT_ATTN
+    int8_linear.FLOAT_MLP_BLOCKS = int8_linear.FLOAT_ATTN = frozenset()
     try:
         model = lowmem.make_lowmem(load_model(CKPT, device="cuda"), slot_group=4, int8_weights=weights)
     finally:
-        int8_linear.FLOAT_MLP_BLOCKS = keep
+        int8_linear.FLOAT_MLP_BLOCKS, int8_linear.FLOAT_ATTN = keep
     if fp32:
         model._body_autocast = types.MethodType(lambda s, x: torch.autocast(x.device.type, enabled=False), model)
     if int8 and not isinstance(model.bottleneck.blocks[0].mlp.mlp[0], int8_linear.Int8Linear):
@@ -231,7 +232,8 @@ def build_variant(variant: str):
         sys.exit(f"{weights} not found")
     model = build(True, weights)
     if not opt:
-        mode, spec = "float", "+".join(f"{k}@b{i}" for i in int8_linear.FLOAT_MLP_BLOCKS for k in ("fc1", "fc2")) or "none"
+        mode, spec = "float", "+".join([f"{k}@b{i}" for i in int8_linear.FLOAT_MLP_BLOCKS for k in ("fc1", "fc2")]
+                                       + [f"{axis}.{k}" for k in int8_linear.FLOAT_ATTN for axis in ("time", "freq")]) or "none"
     fp = {name: (get(p, k), p[1] if kind == "fc2" else None) for name, p, k, kind, _ in linears(build(False))}
     n = 0
     for name, parent, key, kind, _ in list(linears(model)):

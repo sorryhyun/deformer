@@ -125,11 +125,12 @@ Windows.
 
 [comfy-kitchen](https://github.com/sorryhyun/comfy-kitchen) 0.2.43, `anima.5` on Linux and `anima.6` on Windows. Linux
 needs glibc 2.28+. The De-Mix linears run as int8 GEMMs, with ConvRot (block
-Hadamard) rotation before the activations are quantized; the MLPs of the last four De-Mix blocks, which lose the most
-to int8, stay in fp16.
+Hadamard) rotation before the activations are quantized; the attentions' output linears, where int8 saves little time,
+and the MLPs of the last four De-Mix blocks, which lose the most to int8, stay in fp16.
 
-A 4 s segment takes about 20% less time (2.07 s to 1.65 s on an RTX 5070 Ti, with FlashAttention on). Against an fp32
-pass the stems average 47 to 54 dB SNR on four songs, where the path without int8 is 58 to 61 dB.
+A 4 s segment takes about 18% less time (1.97 s to 1.62 s on an RTX 5070 Ti, with FlashAttention on). Against an fp32
+pass the stems average 47 to 54 dB SNR on four songs, where the path without int8 is 58 to 61 dB
+(measured before the output linears went back to fp16, which gained about 1 dB).
 
 `make download` also fetches offline GPTQ int8 weights from
 [sorryhyun/deformer-m-int8-gptq](https://huggingface.co/sorryhyun/deformer-m-int8-gptq). If the fetch fails, the
