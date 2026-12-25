@@ -8,6 +8,8 @@
 # pinned commit, .venv (torch, FastAPI, yt-dlp + deno, PyAV, the
 # FlashAttention and int8 kernels), the checksum-verified DeFormer-M checkpoint (~1 GB, no Hugging Face
 # login) and its int8 GPTQ weights (DEFORMER_INT8=0 skips the int8 parts).
+# Run again (next to the deformer folder, or in it) it updates: the release's files are replaced, the old ones
+# kept in .previous/, and jobs/, checkpoints/, hf_token, cookies.txt and .venv stay.
 # Mirrors install.ps1, except for its shortcuts: keep the two in sync.
 #
 # Options (env vars, since args are awkward through a pipe):
@@ -18,11 +20,28 @@ set -eu
 
 REPO="sorryhyun/deformer"
 VERSION="${DEFORMER_VERSION:-${1:-}}"
-DIR="${DEFORMER_DIR:-${2:-deformer}}"
+DIR="${DEFORMER_DIR:-${2:-}}"
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+installed() { [ -f "$1/tasks.py" ] && [ -f "$1/app/server.py" ]; }
+
+if [ -z "$DIR" ]; then
+  if installed .; then DIR=.; else DIR=deformer; fi
+fi
+
+# An existing folder is updated only if it is an install that nothing else manages or runs.
+UPDATE=
+if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+  installed "$DIR" || die "$DIR/ already exists and is not a DeFormer install — pass a different DEFORMER_DIR"
+  [ ! -e "$DIR/.git" ] || die "$DIR/ is a git clone — update it with: git pull && make download"
+  SERVER="$(cd "$DIR" && pwd -P)/app/server.py"
+  if ps ax -o args= 2>/dev/null | grep -v grep | grep -Fq -- "$SERVER"; then
+    die "DeFormer is running from $DIR/ — stop it, then run this again"
+  fi
+  UPDATE=1
+fi
 
 # 0. tools uv cannot provide --------------------------------------------------
 for t in curl tar; do
@@ -50,12 +69,9 @@ if [ -z "$VERSION" ]; then
     | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/') || true
   [ -n "$VERSION" ] || { warn "no release found, installing main"; VERSION=main; }
 fi
-say "installing $REPO @ $VERSION → $DIR/"
+if [ -n "$UPDATE" ]; then say "updating $DIR/ to $REPO @ $VERSION"; else say "installing $REPO @ $VERSION → $DIR/"; fi
 
 # 3. download + extract ------------------------------------------------------
-[ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ] && \
-  die "$DIR/ already exists and is not empty — pass a different DEFORMER_DIR"
-
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 TARBALL="https://github.com/$REPO/archive/$VERSION.tar.gz"
@@ -66,8 +82,14 @@ tar -xzf "$TMP/src.tar.gz" -C "$TMP"
 TOP=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | head -n1)
 [ -n "$TOP" ] || die "unexpected tarball layout"
 mkdir -p "$DIR"
-# move contents (including dotfiles) into the target dir
-(cd "$TOP" && tar -cf - .) | (cd "$DIR" && tar -xf -)
+[ -z "$UPDATE" ] || { rm -rf "$DIR/.previous"; mkdir "$DIR/.previous"; }
+# each top-level entry of the release (including dotfiles), after moving the one it replaces away
+for src in "$TOP"/* "$TOP"/.[!.]*; do
+  [ -e "$src" ] || continue
+  name=${src##*/}
+  if [ -n "$UPDATE" ] && [ -e "$DIR/$name" ]; then mv "$DIR/$name" "$DIR/.previous/$name"; fi
+  cp -Rp "$src" "$DIR/$name"
+done
 
 cd "$DIR"
 
@@ -77,7 +99,7 @@ uv run --no-project --python 3.12 python tasks.py download
 
 cat <<EOF
 
-$(printf '\033[1;32m✓ installed to %s/\033[0m' "$DIR")
+$(printf '\033[1;32m✓ %s %s/ (%s)\033[0m' "$([ -n "$UPDATE" ] && echo updated || echo installed to)" "$DIR" "$VERSION")
 
 Next steps:
   cd $DIR

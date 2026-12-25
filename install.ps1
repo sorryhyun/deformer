@@ -8,6 +8,8 @@
 # yt-dlp + deno, PyAV, the FlashAttention and int8 kernels), the checksum-verified DeFormer-M
 # checkpoint and its int8 GPTQ weights ($env:DEFORMER_INT8 = '0' skips the int8 parts).
 # Then puts a DeFormer shortcut (to start.bat) on the desktop and in the folder this was run from.
+# Run again (next to the deformer folder, or in it) it updates: the release's files are replaced, the old ones
+# kept in .previous\, and jobs\, checkpoints\, hf_token, cookies.txt and .venv stay.
 # Mirrors install.sh, except for the shortcuts: keep the two in sync.
 #
 # Options (env vars, since args don't pass through `irm | iex`):
@@ -17,11 +19,26 @@
 $ErrorActionPreference = 'Stop'
 $Repo    = 'sorryhyun/deformer'
 $Version = $env:DEFORMER_VERSION
-$Dir     = if ($env:DEFORMER_DIR) { $env:DEFORMER_DIR } else { 'deformer' }
+$Dir     = $env:DEFORMER_DIR
 
 function Say($m)  { Write-Host "==> $m" -ForegroundColor Cyan }
-function Die($m)  { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
+function Die($m)  { throw $m }   # not `exit`: under `irm | iex` that closes the window, and the message with it
 function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
+function Test-Install($d) { (Test-Path (Join-Path $d 'tasks.py')) -and (Test-Path (Join-Path $d 'app/server.py')) }
+
+if (-not $Dir) { $Dir = if (Test-Install '.') { '.' } else { 'deformer' } }
+
+# An existing folder is updated only if it is an install that nothing else manages or runs.
+$Update = $false
+if ((Test-Path $Dir) -and (Get-ChildItem -Force $Dir | Select-Object -First 1)) {
+  if (-not (Test-Install $Dir)) { Die "$Dir\ already exists and is not a DeFormer install - set `$env:DEFORMER_DIR to a different path" }
+  if (Test-Path (Join-Path $Dir '.git')) { Die "$Dir\ is a git clone - update it with: git pull, then python tasks.py download" }
+  $venv = Join-Path (Resolve-Path $Dir).ProviderPath '.venv'
+  if (Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($venv, [StringComparison]::OrdinalIgnoreCase) }) {
+    Die "DeFormer is running from $Dir\ - close it, then run this again"   # its files in .venv are locked
+  }
+  $Update = $true
+}
 
 $StartedIn = (Get-Location -PSProvider FileSystem).ProviderPath   # before Set-Location below
 
@@ -49,11 +66,7 @@ if (-not $Version) {
   } catch { }
   if (-not $Version) { Warn 'no release found, installing main'; $Version = 'main' }
 }
-Say "installing $Repo @ $Version -> $Dir\"
-
-if ((Test-Path $Dir) -and (Get-ChildItem -Force $Dir | Select-Object -First 1)) {
-  Die "$Dir\ already exists and is not empty - set `$env:DEFORMER_DIR to a different path"
-}
+if ($Update) { Say "updating $Dir\ to $Repo @ $Version" } else { Say "installing $Repo @ $Version -> $Dir\" }
 
 # 3. download + extract ------------------------------------------------------
 $Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("deformer-" + [guid]::NewGuid().ToString('N'))
@@ -77,7 +90,17 @@ try {
   $top = Get-ChildItem -Directory $Tmp | Select-Object -First 1
   if (-not $top) { Die 'unexpected archive layout' }
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  Copy-Item -Path (Join-Path $top.FullName '*') -Destination $Dir -Recurse -Force
+  $old = Join-Path $Dir '.previous'
+  if ($Update) {
+    if (Test-Path $old) { Remove-Item -Recurse -Force $old }
+    New-Item -ItemType Directory -Path $old | Out-Null
+  }
+  # each top-level entry of the release, after moving the one it replaces away
+  foreach ($src in Get-ChildItem -Force $top.FullName) {
+    $dst = Join-Path $Dir $src.Name
+    if ($Update -and (Test-Path $dst)) { Move-Item -Path $dst -Destination $old -Force }
+    Copy-Item -Path $src.FullName -Destination $dst -Recurse -Force
+  }
 } finally {
   Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
@@ -123,11 +146,11 @@ function Add-StartShortcut($Folder, $AppDir) {
 }
 $AppDir = (Get-Location -PSProvider FileSystem).ProviderPath
 # GetFolderPath follows a desktop that OneDrive has moved
-@([Environment]::GetFolderPath('Desktop'), $StartedIn) | Where-Object { $_ } | Select-Object -Unique |
+@([Environment]::GetFolderPath('Desktop'), $StartedIn) | Where-Object { $_ -and $_ -ne $AppDir } | Select-Object -Unique |
   ForEach-Object { Add-StartShortcut $_ $AppDir }
 
 Write-Host ""
-Write-Host "[OK] installed to $Dir\" -ForegroundColor Green
+Write-Host "[OK] $(if ($Update) { 'updated' } else { 'installed to' }) $Dir\ ($Version)" -ForegroundColor Green
 Write-Host @"
 
 Start it with the DeFormer shortcut (desktop, or the folder you ran this in), or:

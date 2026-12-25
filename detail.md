@@ -8,6 +8,12 @@ The installers install [uv](https://astral.sh/uv) if missing, download the lates
 `python tasks.py download`: upstream code at a pinned commit, `.venv`, checksum-verified checkpoint. No git or make
 needed. `DEFORMER_DIR` / `DEFORMER_VERSION` pick the target directory and release tag (or branch).
 
+Run again, next to the `deformer` folder or in it, they update it: the files that come with the release are replaced, and
+`jobs/`, `checkpoints/`, `hf_token`, `cookies.txt` and `.venv` stay (`.venv` is then synced to the new `uv.lock`). The
+replaced files, with any edits of yours, are in `.previous/` until the next update. Transcription stays installed;
+`DEFORMER_FA2=0` / `DEFORMER_INT8=0` have to be given again. A git clone, a folder that is not a DeFormer install, or
+one whose server is running is refused.
+
 Dependencies are locked in `uv.lock`; torch is 2.16 + CUDA 13.5. On Windows `triton-windows` is installed for
 torch.compile; if compiling fails the server runs uncompiled (slower, more VRAM).
 

@@ -17,6 +17,8 @@ curl -LsSf https://github.com/sorryhyun/deformer/releases/latest/download/instal
 irm https://github.com/sorryhyun/deformer/releases/latest/download/install.ps1 | iex
 ```
 
+To update, close DeFormer and run the same command again. Your results, models and tokens stay.
+
 From a git clone, run `make download` instead. Run it again after a `git pull`.
 
 ## Use
