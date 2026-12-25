@@ -138,8 +138,8 @@ def test_decode_carries_held_notes_and_drops_endless_chunks(model, monkeypatch):
     tok = model._tokenizer
     t = lambda kind, value: tok._token_index[(kind, value)]
     tie, note = t("tie", 0), [t("program", 0), t("velocity", 1), t("pitch", 60)]
-    # chunk 0 starts a note and leaves it on; 1 only ends; 2 never ends; 3 starts another note
-    script = {0: [tie, *note, tok.eos_id], 1: [tok.eos_id], 2: [t("shift", 5)], 3: [*note, tok.eos_id]}
+    # chunk 0 starts a note and leaves it on; 1 only ends; 2 never ends, so 3 has no prompt; 3 starts another note
+    script = {0: [tie, *note, tok.eos_id], 1: [tok.eos_id], 2: [t("shift", 5)], 3: [tie, *note, tok.eos_id]}
 
     class Fake:
         def __init__(self, lm, rows):
@@ -164,3 +164,12 @@ def test_decode_carries_held_notes_and_drops_endless_chunks(model, monkeypatch):
     assert seen == [(1, 4), (2, 4), (3, 4), (4, 4)]
     ends = [(e.start_event.start_time, e.end_time) for e in transcribe.events(model, part) if hasattr(e, "end_time")]
     assert ends[0] == (0.0, 10.0)      # up to the dropped chunk
+
+
+def test_cuts_where_the_stem_is_quiet(model):
+    wav = torch.sin(torch.arange(20 * transcribe.CHUNK) * 0.1)
+    wav[3 * transcribe.CHUNK - 3000:3 * transcribe.CHUNK + 3000] *= 1e-3
+    assert transcribe.quiet_cuts("keys", wav) == [3]
+    assert transcribe.quiet_cuts("drums", wav) == list(range(1, 20))
+    part = transcribe.Part("keys", torch.zeros(20, 1, 1), torch.zeros(1, 1, 1), [], [[] for _ in range(20)], [3])
+    assert [(s.i, s.end) for s in transcribe.sections(model, part)] == [(0, 3), (3, 11), (11, 20)]

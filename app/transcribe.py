@@ -3,8 +3,9 @@
 MuScriptor writes a 5 s chunk of audio as a sequence of note tokens. Its own generate loop runs one chunk at a time,
 since each chunk's prompt is the notes the previous chunk left sounding. A song has several stems, though, and those
 do not depend on each other: `decode` keeps one row of a batch busy per stem and refills a row as soon as its chunk
-ends. Long stems are cut into sections that run side by side, too. The model, prompts and greedy choice are the
-library's; private parts of muscriptor 0.4.0 are used, so check this file when its pin in pyproject.toml changes.
+ends. Long stems are cut into sections that run side by side, too. The model and greedy choice are the library's, and
+so are the prompts, except after a chunk that leaves nothing sounding (see `decode`); private parts of muscriptor
+0.4.0 are used, so check this file when its pin in pyproject.toml changes.
 """
 import dataclasses
 import importlib.util
@@ -20,7 +21,8 @@ import torch.nn.functional as F
 REPO, REV = "MuScriptor/muscriptor-large", "8809fdfbed2affa7ade94a7059e746e3880720e7"
 SR, CHUNK = 16000, 5 * 16000   # what the model was trained on
 ROWS = 12                      # chunks decoded together
-SECTION = 8                    # chunks (40 s) a section has at least
+SECTION = 8                    # chunks (40 s) a section has at least, when it is not cut where the stem is quiet
+QUIET_CUT = -40                # dB under the stem's loud parts: a chunk boundary this quiet is always a cut
 MAX_TOKENS = 960               # per chunk. A stem's busiest chunks take about 450; more is the model looping on noise
 CACHE = 1536                   # KV positions per row: audio 501, conditions, prompt and MAX_TOKENS
 SYNC = 4                       # decode steps between looks at the tokens (each look waits for the GPU)
@@ -97,6 +99,7 @@ class Part:
     group: torch.Tensor        # [1, instruments, dim]
     forbidden: list[int]
     tokens: list[list[int]]    # per chunk, without EOS
+    quiet: list[int] = dataclasses.field(default_factory=list)   # chunks that can start without the one before
 
 
 @dataclasses.dataclass
@@ -106,7 +109,7 @@ class Section:
     i: int
     end: int
     tracker: object            # OpenNoteTracker: which notes are still sounding
-    first: bool = True         # no chunk before it in this section, so the model itself says what is sounding
+    free: bool = True          # chunk i has no prompt: the model itself says what is sounding
 
 
 class Decoder:
@@ -194,13 +197,27 @@ def make_part(model, name: str, wav: torch.Tensor) -> Part:
     emb[:, CHUNK // mel.hop_length:] = 0            # the library masks the frame centred on the chunk's end
     names = INSTRUMENTS[name]
     return Part(name, emb, inst(inst.tokenize([instrument_group_from_names(names)]))[0], tok.forbidden_token_ids(names),
-                [[] for _ in emb])
+                [[] for _ in emb], quiet_cuts(name, wav.flatten()))
+
+
+def quiet_cuts(name: str, wav: torch.Tensor) -> list[int]:
+    """The chunks of a stem (whole chunks of audio) that start where nothing sounds. Drum notes are never held."""
+    n, w = len(wav) // CHUNK, SR // 10
+    if name == "drums":
+        return list(range(1, n))
+    loud = wav.view(-1, w).square().mean(1).quantile(.95) * 10 ** (QUIET_CUT / 10)
+    return [i for i in range(1, n) if wav[i * CHUNK - w:i * CHUNK + w].square().mean() < loud]
 
 
 def sections(model, part: Part) -> list[Section]:
+    """Cut at the quiet boundaries, and what is still long into even pieces."""
     from muscriptor.events import OpenNoteTracker
     tok, n = model._tokenizer, len(part.mel)
-    cuts = [n * k // max(1, n // SECTION) for k in range(max(1, n // SECTION) + 1)]
+    cuts = []
+    for a, b in zip([0, *part.quiet], [*part.quiet, n]):
+        k = max(1, (b - a) // SECTION)
+        cuts += [a + (b - a) * j // k for j in range(k)]
+    cuts.append(n)
     return [Section(part, a, b, OpenNoteTracker(tok._vocab, tok.frame_rate)) for a, b in zip(cuts, cuts[1:])]
 
 
@@ -211,7 +228,12 @@ def boundary(part: Part, i: int):
 
 @torch.inference_mode()
 def decode(model, parts: list[Part], progress=lambda done, total: None, rows: int = ROWS) -> int:
-    """Fill in every part's tokens; returns how many chunks were dropped because the model did not stop."""
+    """Fill in every part's tokens; returns how many chunks were dropped because the model did not stop.
+
+    The library tells every chunk but the first which notes are held over, also when there are none. Told so, the
+    model sometimes ends a loud chunk at once, and the empty chunk leads to the next one: 25 s of a synth pad were
+    lost that way. So a chunk is prompted only if notes are held.
+    """
     lm, tok = model._model, model._tokenizer
     tie = tok.tie_section_token_ids([])[0]
     dataset = lm.condition_provider.conditioners["dataset_name"]
@@ -224,7 +246,8 @@ def decode(model, parts: list[Part], progress=lambda done, total: None, rows: in
 
     def begin(row: int, s: Section):
         s.tracker.feed(boundary(s.part, s.i))
-        prompt = [] if s.first else tok.tie_section_token_ids(s.tracker.open_keys())   # notes held over
+        held = s.tracker.open_keys()
+        s.free, prompt = not held, tok.tie_section_token_ids(held) if held else []
         for t in prompt:
             s.tracker.feed(t)
         s.part.tokens[s.i] = prompt
@@ -264,15 +287,17 @@ def decode(model, parts: list[Part], progress=lambda done, total: None, rows: in
                         s.tracker._open.clear()
                     done += 1
                     progress(done, total)
-                    s.i, s.first = s.i + 1, False
+                    s.i += 1
                     busy[row], length[row] = None, 0
                     if s.i < s.end:
                         begin(row, s)
                     break
                 out.append(t)
                 s.tracker.feed(t)
-                if s.first and s.i and t == tie:            # sounding since before this section
-                    s.tracker._open.update((k, 0.0) for k in s.tracker._tie_set)
+                if s.free and t == tie:
+                    s.free = False
+                    if s.i:                                 # sounding since before this chunk, says the model
+                        s.tracker._open.update((k, 0.0) for k in s.tracker._tie_set)
 
 
 def events(model, part: Part) -> list:
