@@ -1,6 +1,7 @@
-"""Optional W8A8 linears for the De-Mix blocks, on comfy-kitchen's int8 GEMM (the `int8` group)."""
+"""Optional W8A8 linears for the De-Mix blocks and Stem Fission (`FusedInt8Linear`), on comfy-kitchen's int8 GEMM (the `int8` group)."""
 import os
 from pathlib import Path
+from typing import Optional
 
 import torch
 
@@ -22,6 +23,45 @@ def _int8_linear(x: torch.Tensor, weight: torch.Tensor, scale: torch.Tensor, bia
 @_int8_linear.register_fake
 def _(x, weight, scale, bias, group, gelu):
     return x.new_empty((*x.shape[:-1], weight.shape[0]), dtype=bias.dtype)
+
+
+@torch.library.custom_op("deformer::int8_fused", mutates_args=())
+def _int8_fused(x: torch.Tensor, weight: torch.Tensor, scale: torch.Tensor, bias: Optional[torch.Tensor], act: str,
+                norm: Optional[torch.Tensor], residual: Optional[torch.Tensor], ones: Optional[torch.Tensor]) -> torch.Tensor:
+    """ConvRot-256 int8_linear with its neighbours in the same kernels: `act` before it ("gelu_tanh", or "rms_norm" with the
+    weight `norm` and Stem Fission's eps) and `residual` added to its output (`ones`: comfy-kitchen's scale for it)."""
+    from comfy_kitchen.backends import cuda as ck
+    return ck.int8_linear(x, weight, scale, bias, out_dtype=x.dtype, convrot=True, convrot_groupsize=256, input_act=act,
+                          input_act_weight=norm, input_act_eps=1e-24 if act == "rms_norm" else 0.0,
+                          residual=residual, residual_scale=ones)
+
+
+@_int8_fused.register_fake
+def _(x, weight, scale, bias, act, norm, residual, ones):
+    return x.new_empty((*x.shape[:-1], weight.shape[0]))
+
+
+class FusedInt8Linear(torch.nn.Module):
+    """W8A8 ConvRot-256 replacement for "RMSNorm, nn.Linear" (`norm`: its weight) or "GELU, nn.Linear, + residual"."""
+
+    def __init__(self, lin: torch.nn.Linear, norm: torch.Tensor = None, codes: tuple[torch.Tensor, torch.Tensor] = None):
+        super().__init__()
+        w = lin.weight.detach()
+        if codes is None:
+            from comfy_kitchen.backends import cuda as ck
+            codes = ck.quantize_int8_convrot_weight(w.float(), 256)
+        q, s = (c.to(w.device) for c in codes)
+        assert q.shape == w.shape and q.dtype == torch.int8, (q.shape, w.shape)
+        self.act = "gelu_tanh" if norm is None else "rms_norm"
+        self.register_buffer("weight", q.contiguous())
+        self.register_buffer("scale", s.reshape(-1).float().contiguous())
+        self.register_buffer("bias", None if lin.bias is None else lin.bias.detach().contiguous())
+        self.register_buffer("norm", None if norm is None else norm.detach().contiguous())
+        self.register_buffer("ones", torch.ones(w.shape[0], dtype=w.dtype, device=w.device) if norm is None else None)
+
+    def forward(self, x: torch.Tensor, residual: torch.Tensor = None) -> torch.Tensor:
+        return torch.ops.deformer.int8_fused(x, self.weight, self.scale, self.bias, self.act, self.norm, residual,
+                                             None if residual is None else self.ones)
 
 
 class Int8Linear(torch.nn.Module):
@@ -80,6 +120,21 @@ def _load_int8_weights(path) -> dict:
         return {m: (f.get_tensor(f"{m}.weight"), f.get_tensor(f"{m}.weight_scale"), g) for m, g in groups.items()}
 
 
+def int8_available() -> bool:
+    if os.environ.get("DEFORMER_INT8", "1") != "1" or not torch.cuda.is_available():
+        return False
+    if torch.cuda.get_device_capability()[0] < 8:
+        return False
+    try:
+        from comfy_kitchen.backends import cuda as ck
+    except ImportError:
+        return False
+    if not ck._EXT_AVAILABLE:   # it imports even when its native library does not load
+        print("comfy-kitchen's CUDA library did not load; the linears stay in fp16", flush=True)
+        return False
+    return True
+
+
 def enable_int8(model, dtype: torch.dtype, plan: dict = None, weights=None) -> bool:
     """Put the De-Mix linears (qkv, out, fc1, fc2) on comfy-kitchen's int8 GEMM, except what
     FLOAT_ATTN and FLOAT_MLP_BLOCKS keep in the body's dtype.
@@ -93,16 +148,7 @@ def enable_int8(model, dtype: torch.dtype, plan: dict = None, weights=None) -> b
     without int8 is 58-61 dB (measured with `out` in int8 too). Everything else stays in `dtype`, the body's
     autocast dtype. Returns whether the swap was made.
     """
-    if os.environ.get("DEFORMER_INT8", "1") != "1" or not torch.cuda.is_available():
-        return False
-    if torch.cuda.get_device_capability()[0] < 8:
-        return False
-    try:
-        from comfy_kitchen.backends import cuda as ck
-    except ImportError:
-        return False
-    if not ck._EXT_AVAILABLE:   # it imports even when its native library does not load
-        print("comfy-kitchen's CUDA library did not load; the De-Mix linears stay in fp16", flush=True)
+    if not int8_available():
         return False
     plan = {**INT8_PLAN, **(plan or {})}
     if isinstance(model.bottleneck.blocks[0].mlp.mlp[0], Int8Linear):

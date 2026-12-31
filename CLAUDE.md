@@ -60,6 +60,9 @@ make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline,
 - "분리 시작" is the chain (`separate_job` in `server.py`): Fission, DeFormer on its `other`, then dereverb if ticked. DeFormer alone without Fission.
 - Always `medium`; the page's quality choice is DeFormer's only.
 - Loaded at the first job that needs them, moved to RAM after each. Numbers in `reports/fission.md`.
+- v1-Large's `qkv`, `fc1`, `fc2` are int8 (`enable_int8`; GPTQ weights from `scripts/fission_gptq.py`, HF
+  `sorryhyun/stem-fission-v1-large-int8-gptq`, MIT). The dereverb model stays in fp16. Patch all blocks with one shared class:
+  a class per block runs torch.compile into its recompile limit and the rest falls back to eager.
 
 **`app/transcribe.py`** — optional stems -> MIDI with MuScriptor (group `transcribe`), loaded per job and freed after it.
 - `decode` batches sections of all stems. Prompt a chunk only with notes left sounding; do not restore the library's forcing of "nothing sounding".

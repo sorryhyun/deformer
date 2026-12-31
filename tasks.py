@@ -57,6 +57,11 @@ FISSION_SHA = {
     "stem-fission-dereverb-v1-Large-encoder-1b0c2502.pt": "1b0c2502a00881cf2d9448030fd36070159c257a52eabc74890b93ddbfa0e8eb",
     "stem-fission-dereverb-v1-Large-separator-c089cc9b.pt": "c089cc9b9369fda43719edb570abfd07ae90e8e97d4683e08dae66e0d6cf6528",
 }
+# Offline int8 GPTQ weights for v1-Large's transformer linears, as INT8_* above
+FISSION_INT8_REPO = "sorryhyun/stem-fission-v1-large-int8-gptq"
+FISSION_INT8_REV = "96b211ea98054983f2ce198b2f2cde9d53b2dcad"
+FISSION_INT8_CKPT = ROOT / "checkpoints" / "stem_fission_v1_large_int8_gptq.safetensors"
+FISSION_INT8_SHA = "d833cac566750deaca1b718b59d1e5f9100d869c4263250ead64e6e7cb4eb987"
 
 
 def say(msg: str):
@@ -177,19 +182,19 @@ def fetch_checkpoint():
     say("checkpoint SHA-256 OK")
 
 
-def fetch_int8_weights():
-    """The GPTQ weights, when the int8 group is installed. Best effort: a failed fetch only warns."""
-    if not want_group("DEFORMER_INT8") or (INT8_CKPT.exists() and sha256(INT8_CKPT) == INT8_SHA):
+def fetch_int8_weights(repo: str, rev: str, path: Path, sha: str, size: str):
+    """GPTQ weights, when the int8 group is installed. Best effort: a failed fetch only warns."""
+    if not want_group("DEFORMER_INT8") or (path.exists() and sha256(path) == sha):
         return
-    say(f"downloading int8 GPTQ weights from {INT8_REPO} (~110 MB)")
+    say(f"downloading int8 GPTQ weights from {repo} (~{size})")
     try:
         run(VENV_PY, "-c", "from huggingface_hub import hf_hub_download as d; "
-            f"d({INT8_REPO!r}, {INT8_CKPT.name!r}, revision={INT8_REV!r}, local_dir={str(INT8_CKPT.parent)!r})")
+            f"d({repo!r}, {path.name!r}, revision={rev!r}, local_dir={str(path.parent)!r})")
     except subprocess.CalledProcessError:
-        say(f"could not fetch {INT8_REPO} ; int8 will quantize at load instead")
+        say(f"could not fetch {repo} ; int8 will quantize at load instead")
         return
-    if sha256(INT8_CKPT) != INT8_SHA:
-        INT8_CKPT.unlink()
+    if sha256(path) != sha:
+        path.unlink()
         say("int8 GPTQ weights SHA-256 mismatch; deleted, int8 will quantize at load instead")
         return
     say("int8 GPTQ weights SHA-256 OK")
@@ -228,11 +233,12 @@ def cmd_download(_args):
     fetch_source(UPSTREAM_REPO, UPSTREAM_REV, UPSTREAM_DIR)
     install_venv(transcribe)
     fetch_checkpoint()
-    fetch_int8_weights()
+    fetch_int8_weights(INT8_REPO, INT8_REV, INT8_CKPT, INT8_SHA, "110 MB")
     if transcribe:
         fetch_transcriber()
     if want_fission():
         fetch_fission()
+        fetch_int8_weights(FISSION_INT8_REPO, FISSION_INT8_REV, FISSION_INT8_CKPT, FISSION_INT8_SHA, "140 MB")
     elif FISSION_DIR.exists():      # DEFORMER_FISSION=0; the weights stay
         shutil.rmtree(FISSION_DIR)
     say("done: python tasks.py start  (or make start)")

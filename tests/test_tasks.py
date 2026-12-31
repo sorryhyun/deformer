@@ -77,3 +77,4 @@ def test_fission_files_match():
     import fission
     assert {f"stem-fission-{name}-{f}.pt" for name, files in fission.FILES.items() for f in files} == set(tasks.FISSION_SHA)
     assert (fission.SOURCE, fission.WEIGHTS) == (tasks.FISSION_DIR, tasks.FISSION_WEIGHTS_DIR)
+    assert fission.INT8_WEIGHTS == tasks.FISSION_INT8_CKPT

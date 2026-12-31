@@ -33,6 +33,42 @@ def test_same_output_as_upstream(monkeypatch, extra):
     assert (got - want).norm() / want.norm() < 1e-5
 
 
+class FloatFused(torch.nn.Module):
+    """What int8_linear.FusedInt8Linear computes, without the quantization (and without comfy-kitchen or a GPU)."""
+
+    def __init__(self, lin, norm=None, codes=None):
+        super().__init__()
+        assert codes is None
+        self.lin, self.norm = lin, norm
+
+    def forward(self, x, residual=None):
+        F = torch.nn.functional
+        y = self.lin(F.gelu(x) if self.norm is None else F.rms_norm(x, x.shape[-1:], self.norm, 1e-24))
+        return y if residual is None else y + residual
+
+
+def test_int8_blocks_same_math_as_upstream(monkeypatch):
+    monkeypatch.setattr(separator, "_rotary", separator._rotary)
+    monkeypatch.setattr(fission, "FusedInt8Linear", FloatFused)
+    torch.manual_seed(0)
+    cfg = separator.SeparatorConfig(stems=1, dim=64, heads=2, bands=16, spectral_dim=16, spectral_heads=2, feature_layers=2,
+                                    feature_dim=32, strides=(1, 1), refinement_passes=3)
+    upstream = separator.Separator(cfg).eval()
+    mix, features = torch.randn(1, 2, 22050) * .1, torch.randn(1, 51, 2, 32)
+    with torch.no_grad():
+        for p in upstream.parameters():
+            p.add_(torch.randn_like(p) * .02)
+        ours = copy.deepcopy(upstream)
+        want = upstream(mix, features, 1)
+        fission.patch([ours], None)
+        fission.enable_int8({("vocals",): ours}, None)
+        got = ours(mix, features, 1)
+    blocks = [b for layer in ours.layers for b in (layer.time, layer.band)]
+    assert len({type(b) for b in blocks}) == len({type(b.attention) for b in blocks}) == 1      # see enable_int8
+    assert all(isinstance(m, FloatFused) for b in blocks for m in (b.fc1, b.fc2, b.attention.qkv))
+    assert (got - want).norm() / want.norm() < 1e-5
+
+
 @pytest.mark.parametrize("quality, passes, seconds", [("medium", 1, 3), ("medium", 1, 30), ("high", 3, 9), ("highest", 3, 30), ("highest", 3, 12)])
 def test_progress_counts_the_chunks(monkeypatch, quality, passes, seconds):
     class Fake(pipeline.StemSeparator):

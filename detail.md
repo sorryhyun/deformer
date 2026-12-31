@@ -125,9 +125,14 @@ other. `DEFORMER_FISSION=1 make download` adds it with its dereverb model (7.8 G
 - "Fission 분리": only Fission's 4 stems. Only vocals, drums and bass can be transcribed.
 - "잔향 제거": splits the vocals into `vocals` without reverb and `reverb`.
 
-Fission always runs at upstream's `medium`; the quality choice is DeFormer's only. A 3:01 song took 60 s for Fission, 149 s for
+Fission always runs at upstream's `medium`; the quality choice is DeFormer's only. A 3:01 song took 45 s for Fission, 149 s for
 DeFormer at 고품질 and 21 s for the reverb on an RTX 5070 Ti. Each Fission model loads and compiles at the first job that needs it
 and then waits in RAM (2 GB) between jobs. Code and weights are MIT.
+
+v1-Large's transformer linears run in int8 as DeFormer's do (see below; `DEFORMER_INT8=0` turns both off), about 25% faster, with
+the stems 45 to 52 dB SNR from an fp32 pass on average. `make download` fetches their GPTQ weights from
+[sorryhyun/stem-fission-v1-large-int8-gptq](https://huggingface.co/sorryhyun/stem-fission-v1-large-int8-gptq) (140 MB, MIT); without
+them they are quantized at load, about 3 dB lower. The dereverb model stays in fp16.
 
 ## Faster kernels
 
