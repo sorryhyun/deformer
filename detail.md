@@ -44,6 +44,8 @@ every download, or the next one installs it again.
 ## The page
 
 - `http://localhost:8417/#<id>` reopens a job; the page lists them all.
+- 🗑 in the list deletes a job and its files for good; it asks once more. Running jobs cannot be deleted, and it is only
+  there on the machine running the server.
 - If any stem peaks above 1.0, all stems share one gain that brings it under, reported as `gain_db`.
 - On the machine running the server, the page can also pick files from a local folder (the list updates as files
   appear) and show the server log (top right).
@@ -111,6 +113,16 @@ buttons are missing, run `make download` again: transcribers installed before th
   the bass is one instrument, and a guitar note written as a run of short ones is joined where the stem shows no new
   stroke. `score.json` keeps the model's own notes under `raw`.
 - The weights are CC BY-NC 4.0, and their terms forbid transcribing music you do not have the rights to.
+
+## Stem Fission (optional)
+
+[Stem Fission](https://github.com/facebookresearch/stem-fission) v1-Large splits a song into 4 stems: vocals, drums, bass and
+other. `DEFORMER_FISSION=1 make download` adds it (4.1 GB); later downloads keep it, `DEFORMER_FISSION=0` removes it (the
+weights stay in `checkpoints/stem-fission/`). The page then has a "Fission 분리" button next to "분리 시작".
+
+The quality choice applies to it too: 고속 is upstream's `medium`, 균형 `high` (3x the time) and 고품질 `highest` (6x). A 3:01
+song took 61 s at 고속 on an RTX 5070 Ti. The model loads and compiles at the first such job and then waits in RAM (2 GB)
+between jobs. Only vocals, drums and bass can be transcribed. Code and weights are MIT.
 
 ## Faster kernels
 

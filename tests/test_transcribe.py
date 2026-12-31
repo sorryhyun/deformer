@@ -36,7 +36,7 @@ def test_a_finished_job_is_queued_once(server, client):
 
 def test_transcribe_with_the_separation(server, client, monkeypatch):
     done = []
-    monkeypatch.setattr(server, "separate_job", lambda i: server.jobs[i].update(status="done", stems=STEMS))
+    monkeypatch.setattr(server, "separate_job", lambda i, job: job.update(status="done", stems=STEMS))
     monkeypatch.setattr(server, "run_transcription", done.append)
     for form in ({"transcribe": "true"}, {}):
         client.post("/api/separate", files={"file": ("a.wav", b"x")}, data=form)

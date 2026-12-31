@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebookresearch/DeFormer) (12-stem music source separation), tuned to run DeFormer-M (the only supported checkpoint) on a 16 GB GPU. The model code is the upstream repo, downloaded into `DeFormer/` at a pinned commit and installed editable; never edit it. `DeFormer/`, `.venv/`, `checkpoints/`, `jobs/`, `cookies.txt` and `hf_token` are gitignored.
+A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebookresearch/DeFormer) (12-stem music source separation), tuned to run DeFormer-M (the only supported checkpoint) on a 16 GB GPU. The model code is the upstream repo, downloaded into `DeFormer/` at a pinned commit and installed editable; never edit it. `DeFormer/`, `StemFission/`, `.venv/`, `checkpoints/`, `jobs/`, `cookies.txt` and `hf_token` are gitignored.
 
 `README.md` is the short user guide, `detail.md` the full one (options, YouTube login, transcription). Measurements and rejected variants are in `reports/`: read the matching one before changing precision, kernels or transcription, and put new results there, not here.
 
@@ -13,6 +13,7 @@ A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebook
 ```bash
 make download                        # upstream @ UPSTREAM_REV, uv sync, sha256-verified checkpoint
 DEFORMER_TRANSCRIBE=1 make download  # adds MuScriptor (stems -> MIDI, 5.5 GB gated weights); kept until =0
+DEFORMER_FISSION=1 make download     # adds Stem Fission v1-Large (4 stems, 4.1 GB); kept until =0
 make start                           # http://127.0.0.1:8417 (next free port if busy); HOST= PORT= OPEN=0
 DEFORMER_COMPILE=0 make start        # skip torch.compile: faster startup, slower, more VRAM
 make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline, no checkpoint
@@ -39,7 +40,7 @@ make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline,
 - One worker thread owns the GPU and runs queued separations and transcriptions one at a time. Only it may call `get_model()`. It starts in the app's lifespan, not on import, so tests can import the module.
 - `TORCHINDUCTOR_CACHE_DIR` and `PYTORCH_CUDA_ALLOC_CONF` must be set before torch is imported.
 - Jobs live in the `jobs` dict and, when done, in `jobs/<id>/result.json`; files from older versions lack newer fields. The page gets updates over SSE, which compares with what it last sent: replace `job["transcription"]` with a new dict, never mutate it.
-- Endpoints that reach the machine (log, local folders, YouTube login, HF token / weights) use `local_only`, whatever `HOST` is. The browser login and `cookies.txt` go to YouTube links only. The HF token is never sent to the page.
+- Endpoints that reach the machine (log, local folders, YouTube login, HF token / weights) or delete jobs use `local_only`, whatever `HOST` is. The browser login and `cookies.txt` go to YouTube links only. The HF token is never sent to the page.
 
 **`app/lowmem.py`** — patches the upstream model instance: slots decoded in groups, De-Mix in chunks, body in fp16 (`BODY_DTYPE`) instead of bf16. Same math up to rounding, int8 excepted.
 - It relies on upstream private internals (`_stft`, `_encode`, `_istft`, `_body_autocast`, `bottleneck`, `fusions`, `upsamplers`, `PerSlotReadout.slots`, `DeMixBottleneck.expand/embed/blocks/contract/affine_*`, `AxialJointBlock.time_attn/freq_attn/mlp`). Check them when bumping `UPSTREAM_REV`.
@@ -47,6 +48,10 @@ make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline,
 - `fa2_attention.py` (exact) and `int8_linear.py` (W8A8, not exact) are optional kernels: installed by default, off with `DEFORMER_FA2=0` / `DEFORMER_INT8=0`, and the model must still run without either wheel. `FLASH_ATTN_FP16ACC_FWD64=1` has to be set before `flash_attn` is imported.
 - The GPTQ file's codes are already rotated and carry their own ConvRot groups; `INT8_PLAN` only applies when quantizing at load. Changing the groups therefore needs a new GPTQ run (`scripts/int8_gptq.py`).
 - Compare variants against an fp32 pass, not bf16, on 30+ segments: single ones move by ±2 dB with any change.
+
+**`app/fission.py`** — optional second separator, Stem Fission v1-Large (`StemFission/`, pinned at `FISSION_REV`; never edit it).
+- Patches upstream's attention and `_rotary`, and relies on more of its internals (listed in the file): check them when bumping.
+- Loaded at the first Fission job, moved to RAM after each. Numbers in `reports/fission.md`.
 
 **`app/transcribe.py`** — optional stems -> MIDI with MuScriptor (group `transcribe`), loaded per job and freed after it.
 - `decode` batches sections of all stems. Prompt a chunk only with notes left sounding; do not restore the library's forcing of "nothing sounding".

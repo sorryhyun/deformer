@@ -41,6 +41,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+import fission  # noqa: E402
 import folders  # noqa: E402
 import hf  # noqa: E402
 import release  # noqa: E402
@@ -109,7 +110,7 @@ async def lifespan(_app):
 
 app = FastAPI(lifespan=lifespan)
 jobs: dict = {}
-work: "queue.Queue[tuple]" = queue.Queue()   # (run_job or run_transcription, job id)
+work: "queue.Queue[tuple]" = queue.Queue()   # (run_job or run_transcription, job id); the job may be deleted by its turn
 _model = None
 _uvicorn = None      # the running server, when this file is the program
 _updating = False    # leave with release.EXIT_CODE
@@ -257,37 +258,53 @@ def envelope(x: np.ndarray, bins: int = 600) -> list:
 
 
 def run_job(job_id: str):
-    separate_job(job_id)
-    job = jobs[job_id]
+    job = jobs.get(job_id)
+    if job is None:      # deleted while it waited
+        return
+    separate_job(job_id, job)
     if job["status"] == "done" and job.get("then_transcribe") and transcribe.pick_stems(job["stems"]):
         job["transcription"] = {"status": "queued", "progress": 0.0}   # after result.json is written: a restart must not find it "queued"
         run_transcription(job_id)
 
 
-def separate_job(job_id: str):
-    job = jobs[job_id]
+def separate_job(job_id: str, job: dict):
     d = JOBS_DIR / job_id
-    print(f"[{job_id}] start: {job['filename']} (overlap {job['overlap']})", flush=True)
+    by_fission = job["model"] == "fission"
+    print(f"[{job_id}] start: {job['filename']} ({f'Stem Fission, {fission.quality(job["overlap"])}' if by_fission else f'overlap {job["overlap"]}'})", flush=True)
     try:
-        if _model is None:
-            job.update(status="loading + compiling model (~1 min)")
-        model = get_model()
-        sr_model = model.cfg.sample_rate
         job.update(status="decoding audio")
+        if by_fission:
+            sr_model = fission.SAMPLE_RATE
+        else:
+            if _model is None:
+                job.update(status="loading + compiling model (~1 min)")
+            model = get_model()
+            sr_model = model.cfg.sample_rate
+            job.update(status="decoding audio")
         wav, sr = load_audio(d / job["input"])
         if wav.shape[0] == 1:
             wav = wav.repeat(2, 1)
         wav = wav[:2]
         if sr != sr_model:
             wav = torchaudio.functional.resample(wav, sr, sr_model)
-        job.update(status="separating", duration=wav.shape[-1] / sr_model)
-        t0 = time.time()
+        job.update(duration=wav.shape[-1] / sr_model)
+
+        def started():
+            nonlocal t0
+            t0 = time.time()
+            job.update(status="separating")
 
         def progress(i, total):
             el = time.time() - t0
             job.update(progress=i / total, eta=el / i * (total - i))
 
-        stems = separate(model, wav, job["overlap"], progress)
+        t0 = 0.0
+        if by_fission:
+            job.update(status="loading model" if fission.loaded() else "loading + compiling model (~15 s)")
+            names, stems = fission.separate(wav, job["overlap"], DEVICE, progress, started)
+        else:
+            started()
+            names, stems = model.cfg.sources, separate(model, wav, job["overlap"], progress)
         job.update(status="encoding", elapsed=time.time() - t0)
         mix_peak = float(wav.abs().max()) or 1.0
         # Stems can cancel each other, so one may peak above 1.0 while the mix does not, and integer
@@ -306,7 +323,7 @@ def separate_job(job_id: str):
                     "env": [v / mix_peak for v in envelope(a)]}
 
         with ThreadPoolExecutor(max_workers=min(12, os.cpu_count() or 4)) as ex:
-            out = list(ex.map(encode, zip(model.cfg.sources, stems)))   # keeps stem order
+            out = list(ex.map(encode, zip(names, stems)))   # keeps stem order
         job.update(status="done", stems=out, progress=1.0, gain_db=round(20 * np.log10(gain), 2),
                    encode_sec=round(time.time() - t0 - job["elapsed"], 1))
         (d / "result.json").write_text(json.dumps(job))
@@ -382,27 +399,32 @@ def local_only(request: Request):
         raise HTTPException(403, "서버가 실행 중인 PC에서만 사용할 수 있습니다")
 
 
-def new_job(filename: str, overlap: float, notes: bool = False, **fields) -> tuple[str, Path]:
-    """notes: transcribe the stems right after the separation, if the transcriber is installed."""
+def new_job(filename: str, overlap: float, notes: bool = False, model: str = "m", **fields) -> tuple[str, Path]:
+    """notes: transcribe the stems right after the separation, if the transcriber is installed. model: "m" (DeFormer-M) or "fission"."""
     job_id = uuid.uuid4().hex[:12]
     d = JOBS_DIR / job_id
     d.mkdir()
-    jobs[job_id] = {"id": job_id, "filename": filename, "model": "m", "overlap": overlap,
+    jobs[job_id] = {"id": job_id, "filename": filename, "model": model, "overlap": overlap,
                     "status": "queued", "progress": 0.0, "created": time.time(),
                     "then_transcribe": notes and transcribe.weights() is not None, **fields}
     return job_id, d
 
 
-def check_overlap(overlap: float):
+def check(overlap: float, model: str):
     if not 0 <= overlap < 0.95:
         raise HTTPException(400, "overlap must be in [0, 0.95)")
+    if model not in ("m", "fission"):
+        raise HTTPException(400, "model must be m or fission")
+    if model == "fission" and not fission.available():
+        raise HTTPException(400, "Stem Fission이 설치되지 않았습니다: DEFORMER_FISSION=1 make download")
 
 
 @app.post("/api/separate")
-async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
-    check_overlap(overlap)
+async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe"),
+                       model: str = Form("m")):
+    check(overlap, model)
     ext = Path(file.filename or "x.wav").suffix.lower() or ".wav"
-    job_id, d = new_job(file.filename, overlap, notes, input=f"input{ext}")
+    job_id, d = new_job(file.filename, overlap, notes, model, input=f"input{ext}")
     with open(d / f"input{ext}", "wb") as f:
         shutil.copyfileobj(file.file, f)
     work.put((run_job, job_id))
@@ -410,13 +432,14 @@ async def api_separate(file: UploadFile = File(...), overlap: float = Form(0.5),
 
 
 @app.post("/api/separate_local", dependencies=[Depends(local_only)])
-def api_separate_local(path: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
-    check_overlap(overlap)
+def api_separate_local(path: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe"),
+                       model: str = Form("m")):
+    check(overlap, model)
     src = Path(path)
     ext = src.suffix.lower()
     if ext not in folders.AUDIO_EXT or not src.is_file():
         raise HTTPException(400, "파일을 찾을 수 없습니다")
-    job_id, d = new_job(src.name, overlap, notes, input=f"input{ext}")
+    job_id, d = new_job(src.name, overlap, notes, model, input=f"input{ext}")
     try:
         shutil.copyfile(src, d / f"input{ext}")
     except OSError as e:   # e.g. still being written by another program
@@ -428,12 +451,13 @@ def api_separate_local(path: str = Form(...), overlap: float = Form(0.5), notes:
 
 
 @app.post("/api/separate_url")
-def api_separate_url(url: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe")):
+def api_separate_url(url: str = Form(...), overlap: float = Form(0.5), notes: bool = Form(False, alias="transcribe"),
+                     model: str = Form("m")):
     url = url.strip()
-    check_overlap(overlap)
+    check(overlap, model)
     if not url.startswith(("http://", "https://")):
         raise HTTPException(400, "http(s) 링크만 지원합니다")
-    job_id, _ = new_job(url, overlap, notes, url=url, status="downloading")
+    job_id, _ = new_job(url, overlap, notes, model, url=url, status="downloading")
     # downloads run on their own thread so they never hold up the GPU worker
     threading.Thread(target=fetch_url, args=(job_id,), daemon=True).start()
     return {"id": job_id}
@@ -557,8 +581,13 @@ def api_jobs():
             found.append({"created": p.stat().st_mtime, **json.loads(p.read_text())})
         except (OSError, ValueError):   # deleted or cut short: leave it out
             continue
-    keys = ("id", "filename", "status", "progress", "duration", "created", "transcription")
+    keys = ("id", "filename", "model", "status", "progress", "duration", "created", "transcription")
     return sorted(({k: j.get(k) for k in keys} for j in found), key=lambda j: j["created"], reverse=True)
+
+
+@app.get("/api/fission")
+def api_can_fission():
+    return {"available": fission.available()}
 
 
 @app.get("/api/transcribe")
@@ -652,6 +681,24 @@ def api_job(job_id: str):
             return json.loads(p.read_text())
         raise HTTPException(404)
     return {**jobs[job_id], "queue": work.qsize()}
+
+
+@app.delete("/api/jobs/{job_id}", dependencies=[Depends(local_only)])
+def api_delete_job(job_id: str):
+    """Delete a job with its files. One that waits for its separation is taken out of the queue; a running one is refused."""
+    d = JOBS_DIR / job_id
+    if d.resolve().parent != JOBS_DIR.resolve() or not (job_id in jobs or (d / "result.json").exists()):     # "..", a link, not a job
+        raise HTTPException(404)
+    job = jobs.get(job_id, {})
+    if job.get("status", "done") not in ("done", "error", "queued") or job.get("transcription", {}).get("status") in ("queued", "loading", "running"):
+        raise HTTPException(409, "진행 중인 작업은 지울 수 없습니다. 끝난 뒤에 지우세요")
+    jobs.pop(job_id, None)
+    try:
+        if d.exists():
+            shutil.rmtree(d)
+    except OSError as e:      # Windows: a file is still being read
+        raise HTTPException(500, f"일부 파일을 지우지 못했습니다: {e.strerror}") from e
+    return {}
 
 
 @app.get("/jobs/{job_id}/{name}")

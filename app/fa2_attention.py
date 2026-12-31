@@ -17,7 +17,7 @@ class FA2JointAttention(JointAttention):
     body's dtype (in bf16 from a wheel older than 261222).
     """
 
-    fa2_kw = {}    # flash_attn_f16in_func keywords beyond s_acc; enable_fa2 sets out_dtype on a wheel that takes it
+    fa2_kw = {}    # flash_attn_f16in_func keywords beyond s_acc; fa2_kwargs gives out_dtype on a wheel that takes it
 
     def forward(self, x: torch.Tensor, ids: torch.Tensor) -> torch.Tensor:
         from flash_attn import flash_attn_f16in_func
@@ -32,38 +32,46 @@ class FA2JointAttention(JointAttention):
         return self.out(o.reshape(B, L, C))
 
 
-def enable_fa2(model, dtype: torch.dtype) -> bool:
-    """Put the head-dim-64 attentions on flash-attention-fp16 when a wheel for this card is installed.
+def fa2_kwargs(dtype: torch.dtype) -> dict | None:
+    """flash_attn_f16in_func's keywords beyond s_acc for a body in `dtype`; None when no wheel for this card is installed.
 
     A wheel has the kernels of one GPU generation, named in its version (2.8.3+sm120.261222): sm120 for
     RTX 50-series, sm80 for RTX 30 / 40. Without a match, or with DEFORMER_FA2=0, the attentions keep
-    F.scaled_dot_product_attention. `dtype` is the body's autocast dtype. Returns whether the swap was made.
+    F.scaled_dot_product_attention.
     """
     if os.environ.get("DEFORMER_FA2", "1") != "1" or not torch.cuda.is_available():
-        return False
+        return None
     major = torch.cuda.get_device_capability()[0]
     try:
         wheel = version("flash-attn")
     except PackageNotFoundError:
-        return False
+        return None
     if f"+sm{major}0." not in wheel:
         print(f"flash-attention-fp16: {wheel} has no kernels for this card (sm_{major}x), keeping SDPA", flush=True)
-        return False
+        return None
     os.environ.setdefault("FLASH_ATTN_FP16ACC_FWD64", "1")     # the wheel reads it at import
     try:
         from flash_attn import flash_attn_f16in_func, flash_attn_f16in_takes
     except ImportError:
-        return False
+        return None
     probe = torch.empty(1, 1, 1, 64, device="cuda", dtype=torch.float16)
     with torch.no_grad():
         if not flash_attn_f16in_takes(probe, probe, probe):    # a wheel older than 261221
-            return False
-    takes_dtype = "out_dtype" in inspect.signature(flash_attn_f16in_func).parameters
+            return None
+    return {"out_dtype": dtype} if "out_dtype" in inspect.signature(flash_attn_f16in_func).parameters else {}
+
+
+def enable_fa2(model, dtype: torch.dtype) -> bool:
+    """Put the head-dim-64 attentions on flash-attention-fp16 if `fa2_kwargs` allows it. `dtype` is the body's autocast
+    dtype. Returns whether the swap was made."""
+    kw = fa2_kwargs(dtype)
+    if kw is None:
+        return False
     n = 0
     for m in model.modules():
         if type(m) is JointAttention and m.head_dim == 64:
             m.__class__ = FA2JointAttention
-            m.fa2_kw = {"out_dtype": dtype} if takes_dtype else {}
+            m.fa2_kw = kw
             n += 1
     print(f"flash-attention-fp16: {n} attention modules on the fp16 forward", flush=True)
     return n > 0

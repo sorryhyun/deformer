@@ -61,3 +61,19 @@ def test_transcribe_is_opt_in_and_kept(monkeypatch, tmp_path):
     assert not tasks.want_transcribe()
     pyproject = tomllib.loads((tasks.Path(tasks.__file__).parent / "pyproject.toml").read_text())
     assert "transcribe" in pyproject["dependency-groups"] and "transcribe" not in pyproject["tool"]["uv"]["default-groups"]
+
+
+def test_fission_is_opt_in_and_kept(monkeypatch, tmp_path):
+    monkeypatch.setattr(tasks, "FISSION_DIR", tmp_path / "StemFission")
+    monkeypatch.delenv("DEFORMER_FISSION", raising=False)
+    assert not tasks.want_fission()
+    (tmp_path / "StemFission").mkdir()
+    assert tasks.want_fission()
+    monkeypatch.setenv("DEFORMER_FISSION", "0")
+    assert not tasks.want_fission()
+
+
+def test_fission_files_match():
+    import fission
+    assert {f"stem-fission-v1-Large-{f}.pt" for f in fission.FILES} == set(tasks.FISSION_SHA)
+    assert (fission.SOURCE, fission.WEIGHTS) == (tasks.FISSION_DIR, tasks.FISSION_WEIGHTS_DIR)

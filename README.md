@@ -45,6 +45,11 @@ $env:DEFORMER_TRANSCRIBE=1; uv run --no-project --python 3.12 python tasks.py do
 "채보 모델" at the top right of the page then shows what is still missing, and takes your Hugging Face token.
 More in [detail.md](detail.md#midi-transcription-optional).
 
+## A second separator (optional)
+
+`DEFORMER_FISSION=1 make download` adds [Stem Fission](https://github.com/facebookresearch/stem-fission) (4.1 GB), which
+splits a song into vocals, drums, bass and other. More in [detail.md](detail.md#stem-fission-optional).
+
 ## How long it takes
 
 A 2:16 song on an RTX 5070 Ti (Linux):
@@ -62,4 +67,4 @@ Starting the server takes up to a minute more, while the model loads and compile
 
 Options, the YouTube login, the faster kernels and what differs from upstream: [detail.md](detail.md).
 
-Model weights, the transcriber's included, are CC-BY-NC 4.0 (non-commercial).
+Model weights, the transcriber's included, are CC-BY-NC 4.0 (non-commercial); Stem Fission's are MIT.

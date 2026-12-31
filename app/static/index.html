@@ -42,8 +42,12 @@
   #notes a { color:var(--accent); }
   h2 { font-size:14px; margin:0 0 8px; }
   #jobs { max-height:232px; overflow-y:auto; }
-  #jobs a { display:flex; gap:12px; padding:7px 8px; border-top:1px solid var(--line); color:var(--fg); text-decoration:none; }
-  #jobs a:hover { background:#23272f; } #jobs a.on { background:#23272f; box-shadow:inset 3px 0 var(--accent); }
+  .job { display:flex; align-items:center; border-top:1px solid var(--line); }
+  .job a { flex:1; min-width:0; display:flex; gap:12px; padding:7px 8px; color:var(--fg); text-decoration:none; }
+  .job:hover, .job.on { background:#23272f; } .job.on { box-shadow:inset 3px 0 var(--accent); }
+  .job .del { flex:none; min-width:34px; margin-right:6px; padding:3px 8px; background:none; border-color:transparent; font-size:13px; line-height:1.3; cursor:pointer; }
+  .job .del:hover:enabled { border-color:var(--line); } .job .del:disabled { opacity:.25; cursor:default; }
+  .job .del.sure { background:#c0392b; border-color:#c0392b; color:#fff; }
   #jobs .title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #jobs .info { color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
   header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; position:relative; }
@@ -161,7 +165,8 @@
         <label title="overlap 0.25"><input type="radio" name="overlap" value="0.25"><span>균형</span></label>
         <label title="overlap 0.5 · 원본 기본값, 가장 느림"><input type="radio" name="overlap" value="0.5" checked><span>고품질</span></label>
       </div>
-      <button id="go" class="primary" disabled>분리 시작</button>
+      <button id="go" class="primary" disabled title="DeFormer-M · 12개 stem">분리 시작</button>
+      <button id="goFission" class="hidden" disabled title="Stem Fission v1-Large · vocals, drums, bass, other 4개 stem. 고속은 1회, 균형과 고품질은 3회 반복 처리">Fission 분리 (4 stem)</button>
       <label id="also" class="check hidden" title="분리가 끝나면 바로 stem별 음표를 MIDI와 악보로 만듭니다"><input type="checkbox">채보도 같이</label>
     </div>
     <div class="bar"><div id="prog"></div></div>
@@ -210,18 +215,22 @@ function choose(kind, value) {
   if (kind !== 'url') urlIn.value = '';
   if (kind !== 'local') $('#localFile').value = '';
   drop.firstChild.textContent = file ? '🎵 ' + file.name : DROP_HINT;
-  $('#go').disabled = !ready();
+  setGo(ready());
   $('#status').textContent = !ready() ? '파일을 선택하세요.' : kind === 'url' ? '준비됨 (링크).' : kind === 'local' ? '준비됨 (로컬 파일).' : '준비됨.';
 }
 function pick(f) { if (f) choose('file', f); }
 urlIn.oninput = () => choose('url');
 urlIn.onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); };
 const ready = () => !!(file || local || urlIn.value.trim());
+const setGo = on => { $('#go').disabled = $('#goFission').disabled = !on; };
+$('#go').onclick = () => start('m');
+$('#goFission').onclick = () => start('fission');
+fetch('/api/fission').then(r => r.json()).then(r => $('#goFission').classList.toggle('hidden', !r.available)).catch(() => {});   // optional
 
-$('#go').onclick = async () => {
-  $('#go').disabled = true; current = null; closeMixer();
+async function start(model) {
+  setGo(false); current = null; closeMixer();
   const fd = new FormData(), url = urlIn.value.trim();
-  fd.append('overlap', $('#quality input:checked').value);
+  fd.append('overlap', $('#quality input:checked').value); fd.append('model', model);
   fd.append('transcribe', canTranscribe && $('#also input').checked);
   if (url) fd.append('url', url); else if (local) fd.append('path', local); else fd.append('file', file);
   $('#status').textContent = url || local ? '요청 중…' : '업로드 중…';
@@ -231,8 +240,8 @@ $('#go').onclick = async () => {
     const { id } = await r.json();
     history.replaceState(null, '', '#' + id);
     openJob(id);
-  } catch (e) { $('#status').textContent = '에러: ' + e.message; $('#go').disabled = !ready(); }
-};
+  } catch (e) { $('#status').textContent = '에러: ' + e.message; setGo(ready()); }
+}
 
 const fmt = s => { s = Math.max(0, s|0); return `${(s/60)|0}:${String(s%60).padStart(2,'0')}`; };
 
@@ -240,6 +249,7 @@ async function errText(r) { const t = await r.text(); try { const d = JSON.parse
 
 // ---------- job list (each row links to #<id>; hashchange opens it) ----------
 let current = null, listToken = 0, list = [], shown = null;   // shown: status on screen for the current job
+let drawTimer = 0, canDelete = false, sure = null, sureTimer = 0;            // sure: the job whose 🗑 was clicked once
 const FINAL = ['done', 'error'];
 async function loadJobs() {
   const token = ++listToken;
@@ -251,22 +261,51 @@ async function loadJobs() {
   } catch { /* the event stream reloads the list once the server is back */ }
 }
 function drawJobs() {
+  if ($('#jobs').matches(':active')) { clearTimeout(drawTimer); drawTimer = setTimeout(drawJobs, 150); return; }   // a click needs its row to stay
   $('#history').classList.toggle('hidden', !list.length);
   $('#jobs').replaceChildren(...list.map(j => {
-    const a = document.createElement('a'), title = document.createElement('span'), info = document.createElement('span');
-    a.href = '#' + j.id; a.dataset.id = j.id;
+    const row = document.createElement('div'), a = document.createElement('a'), title = document.createElement('span'), info = document.createElement('span');
+    row.className = 'job'; row.dataset.id = j.id; a.href = '#' + j.id;
     a.onclick = () => { if (location.hash === a.hash && current !== j.id) openJob(j.id); };   // no hashchange then
     title.className = 'title'; title.textContent = title.title = j.filename || j.id;
     const when = new Date(j.created * 1000).toLocaleString('ko', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     const state = busyNotes(j.transcription) ? `채보 ${(100 * j.transcription.progress).toFixed(0)}%` : j.status === 'done' ? fmt(j.duration) : j.status === 'error' ? '에러' : j.status === 'queued' ? '대기 중'
       : j.status === 'downloading' ? `다운로드 ${(100 * j.progress).toFixed(0)}%` : j.status === 'separating' ? `분리 ${(100 * j.progress).toFixed(0)}%` : '처리 중';
-    info.className = 'info'; info.textContent = `${state} · ${when}`;
-    a.append(title, info);
-    return a;
+    info.className = 'info'; info.textContent = `${j.model === 'fission' ? 'Fission · ' : ''}${state} · ${when}`;
+    a.append(title, info); row.append(a);
+    if (canDelete) row.append(trash(j));
+    return row;
   }));
   markCurrent();
 }
-function markCurrent() { for (const a of $('#jobs').children) a.classList.toggle('on', a.dataset.id === current); }
+function markCurrent() { for (const row of $('#jobs').children) row.classList.toggle('on', row.dataset.id === current); }
+
+// deleting cannot be undone, so the button asks once more: the second click within 4 s deletes
+function trash(j) {
+  const b = document.createElement('button'), busy = !['done', 'error', 'queued'].includes(j.status) || busyNotes(j.transcription);
+  const label = busy ? '진행 중인 작업은 지울 수 없습니다' : sure === j.id ? '한 번 더 누르면 결과 파일까지 지웁니다' : '작업 삭제';
+  b.className = 'del'; b.classList.toggle('sure', sure === j.id && !busy); b.textContent = sure === j.id && !busy ? '삭제?' : '🗑';
+  b.disabled = busy; b.title = label; b.setAttribute('aria-label', `${j.filename || j.id}: ${label}`);
+  b.onclick = () => {
+    clearTimeout(sureTimer);
+    if (sure === j.id) { sure = null; deleteJob(j.id); return; }
+    sure = j.id; sureTimer = setTimeout(() => { sure = null; drawJobs(); }, 4000);
+    drawJobs();
+  };
+  return b;
+}
+async function deleteJob(id) {
+  try {
+    const r = await fetch('/api/jobs/' + id, { method: 'DELETE' });
+    if (!r.ok && r.status !== 404) throw new Error(await errText(r));       // 404: another tab was faster
+    list = list.filter(j => j.id !== id);
+    if (id === current) {
+      current = shown = null; closeMixer(); history.replaceState(null, '', location.pathname);
+      $('#prog').style.width = 0; choose(file ? 'file' : local ? 'local' : 'url', file || local);
+    }
+  } catch (e) { $('#status').textContent = '삭제 실패: ' + e.message; }
+  drawJobs(); loadJobs();
+}
 
 function openJob(id) {
   current = id; shown = null; closeMixer(); loadJobs(); markCurrent();
@@ -279,9 +318,9 @@ async function loadJob(id) {
   let r, j;
   try { r = await fetch('/api/jobs/' + id); j = r.ok && await r.json(); } catch { return; }   // offline: retried on reconnect
   if (id !== current || FINAL.includes(shown)) return;      // another job was opened, or this one is already up
-  if (!j) { shown = 'error'; $('#status').textContent = '작업을 찾을 수 없음'; $('#go').disabled = !ready(); return; }
+  if (!j) { shown = 'error'; $('#status').textContent = '작업을 찾을 수 없음'; setGo(ready()); return; }
   showJob(j);
-  if (FINAL.includes(j.status)) $('#go').disabled = !ready();
+  if (FINAL.includes(j.status)) setGo(ready());
   if (j.status === 'done') buildMixer(j);
 }
 
@@ -292,7 +331,7 @@ function showJob(j) {
   if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
   if (j.status === 'separating') msg += ` ${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
   if (j.status === 'queued' && j.queue) msg += ` (대기 ${j.queue})`;
-  if (j.status === 'done') msg = `완료 · ${j.filename}${j.source ? ` · ${j.source}` : ''} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (DeFormer-M)` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
+  if (j.status === 'done') msg = `완료 · ${j.filename}${j.source ? ` · ${j.source}` : ''} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (${j.model === 'fission' ? 'Stem Fission' : 'DeFormer-M'})` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
 }
@@ -544,6 +583,7 @@ document.addEventListener('visibilitychange', watchFolder);
   youtube(); loadSetup();
   const r = await fetch('/api/folders');
   if (!r.ok) { $('#logBtn').classList.add('hidden'); return; }   // opened from another machine: no logs or local files
+  canDelete = true; drawJobs();
   defaultDirs = await r.json();
   $('#local').classList.remove('hidden');
   fillDirs(stored('dir'));
