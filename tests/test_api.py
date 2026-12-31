@@ -131,14 +131,14 @@ def test_delete_a_waiting_job_but_not_a_running_one(server, here, tmp_path):
 
 def test_fission_job(server, client, tmp_path, monkeypatch):
     post = lambda model: client.post("/api/separate", files={"file": ("a.wav", b"")}, data={"model": model})  # noqa: E731
-    monkeypatch.setattr(server.fission, "available", lambda: False)
-    assert client.get("/api/fission").json() == {"available": False}
-    assert post("fission").status_code == post("s").status_code == 400 and not list(tmp_path.iterdir())
-    monkeypatch.setattr(server.fission, "available", lambda: True)
+    monkeypatch.setattr(server.fission, "available", lambda name="": False)
+    assert client.get("/api/fission").json() == {"available": False, "dereverb": False}
+    assert post("fission").status_code == post("chain").status_code == post("s").status_code == 400 and not list(tmp_path.iterdir())
+    monkeypatch.setattr(server.fission, "available", lambda name="": True)
     job_id = post("fission").json()["id"]
     sf.write(tmp_path / job_id / "input.wav", np.full((48000, 1), .1), 48000)
 
-    def separate(wav, overlap, device, progress, started):
+    def separate(wav, device, progress, started):
         started()
         progress(1, 1)
         return ["vocals", "other"], torch.stack([wav * .75, wav * .25])
@@ -149,6 +149,39 @@ def test_fission_job(server, client, tmp_path, monkeypatch):
     assert (job["status"], job["model"], [s["name"] for s in job["stems"]]) == ("done", "fission", ["vocals", "other"])
     assert sf.info(tmp_path / job_id / "vocals.flac").frames == 44100
     assert client.get("/api/jobs").json()[0]["model"] == "fission"
+
+
+@pytest.mark.parametrize("dereverb", [False, True])
+def test_chain_job(server, client, tmp_path, monkeypatch, dereverb):
+    """Fission first, DeFormer on its `other`; the vocals, drums and bass DeFormer still finds there join Fission's."""
+    monkeypatch.setattr(server.fission, "available", lambda name="": True)
+    job_id = client.post("/api/separate", files={"file": ("a.wav", b"")}, data={"model": "chain", "dereverb": dereverb}).json()["id"]
+    sf.write(tmp_path / job_id / "input.wav", np.full((44100, 2), .5), 44100, subtype="FLOAT")
+    stages = []
+
+    def split(names, shares):
+        def run(wav, device, progress, started):
+            started()
+            stages.append((server.jobs[job_id]["stage"], round(float(wav.max()), 4)))
+            progress(1, 1)
+            return names, torch.stack([wav * s for s in shares])
+        return run
+
+    def deformer(model, wav, overlap, progress):
+        stages.append((server.jobs[job_id]["stage"], round(float(wav.max()), 4)))
+        return torch.stack([wav * .25, wav * .75])
+    monkeypatch.setattr(server.fission, "separate", split(["vocals", "other"], [.6, .4]))
+    monkeypatch.setattr(server.fission, "dereverb", split(["vocals", "reverb"], [.8, .2]))
+    monkeypatch.setattr(server, "separate", deformer)
+    cfg = type("Cfg", (), {"sources": ["vocals", "piano"], "sample_rate": 44100})
+    monkeypatch.setattr(server, "get_model", lambda: type("Model", (), {"cfg": cfg}))
+    server.run_job(job_id)
+    job = server.jobs[job_id]
+    assert job["status"] == "done", job
+    n = 3 if dereverb else 2
+    assert stages == [(f"1/{n} Fission", .5), (f"2/{n} DeFormer", .2)] + [("3/3 잔향 제거", .35)] * dereverb
+    level = {s["name"]: round(float(sf.read(tmp_path / job_id / f"{s['name']}.flac")[0].max()), 3) for s in job["stems"]}
+    assert level == ({"vocals": .28, "reverb": .07, "piano": .15} if dereverb else {"vocals": .35, "piano": .15})
 
 
 def test_page_is_served(client):

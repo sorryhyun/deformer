@@ -166,7 +166,8 @@
         <label title="overlap 0.5 · 원본 기본값, 가장 느림"><input type="radio" name="overlap" value="0.5" checked><span>고품질</span></label>
       </div>
       <button id="go" class="primary" disabled title="DeFormer-M · 12개 stem">분리 시작</button>
-      <button id="goFission" class="hidden" disabled title="Stem Fission v1-Large · vocals, drums, bass, other 4개 stem. 고속은 1회, 균형과 고품질은 3회 반복 처리">Fission 분리 (4 stem)</button>
+      <button id="goFission" class="hidden" disabled title="Stem Fission v1-Large · vocals, drums, bass, other 4개 stem. 왼쪽의 속도·품질 선택과 상관없이 medium으로 처리">Fission 분리 (4 stem)</button>
+      <label id="dry" class="check hidden" title="보컬에서 잔향을 떼어 vocals(잔향 없음)와 reverb 두 stem으로 나눕니다"><input type="checkbox">잔향 제거</label>
       <label id="also" class="check hidden" title="분리가 끝나면 바로 stem별 음표를 MIDI와 악보로 만듭니다"><input type="checkbox">채보도 같이</label>
     </div>
     <div class="bar"><div id="prog"></div></div>
@@ -223,14 +224,21 @@ urlIn.oninput = () => choose('url');
 urlIn.onkeydown = e => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); };
 const ready = () => !!(file || local || urlIn.value.trim());
 const setGo = on => { $('#go').disabled = $('#goFission').disabled = !on; };
-$('#go').onclick = () => start('m');
+let canFission = false, canDry = false;     // optional
+$('#go').onclick = () => start(canFission ? 'chain' : 'm');
 $('#goFission').onclick = () => start('fission');
-fetch('/api/fission').then(r => r.json()).then(r => $('#goFission').classList.toggle('hidden', !r.available)).catch(() => {});   // optional
+fetch('/api/fission').then(r => r.json()).then(r => {
+  canFission = r.available; canDry = r.dereverb;
+  $('#goFission').classList.toggle('hidden', !canFission); $('#dry').classList.toggle('hidden', !canDry); $('#dry input').checked = !!stored('dry');
+  if (canFission) $('#go').title = 'Stem Fission으로 vocals, drums, bass를 나누고 나머지를 DeFormer-M으로 분리 · 12개 stem. 속도·품질 선택은 DeFormer에 적용';
+}).catch(() => {});
+$('#dry input').onchange = e => localStorage.setItem('dry', e.target.checked);
 
 async function start(model) {
   setGo(false); current = null; closeMixer();
   const fd = new FormData(), url = urlIn.value.trim();
   fd.append('overlap', $('#quality input:checked').value); fd.append('model', model);
+  fd.append('dereverb', canDry && $('#dry input').checked);
   fd.append('transcribe', canTranscribe && $('#also input').checked);
   if (url) fd.append('url', url); else if (local) fd.append('path', local); else fd.append('file', file);
   $('#status').textContent = url || local ? '요청 중…' : '업로드 중…';
@@ -270,8 +278,8 @@ function drawJobs() {
     title.className = 'title'; title.textContent = title.title = j.filename || j.id;
     const when = new Date(j.created * 1000).toLocaleString('ko', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     const state = busyNotes(j.transcription) ? `채보 ${(100 * j.transcription.progress).toFixed(0)}%` : j.status === 'done' ? fmt(j.duration) : j.status === 'error' ? '에러' : j.status === 'queued' ? '대기 중'
-      : j.status === 'downloading' ? `다운로드 ${(100 * j.progress).toFixed(0)}%` : j.status === 'separating' ? `분리 ${(100 * j.progress).toFixed(0)}%` : '처리 중';
-    info.className = 'info'; info.textContent = `${j.model === 'fission' ? 'Fission · ' : ''}${state} · ${when}`;
+      : j.status === 'downloading' ? `다운로드 ${(100 * j.progress).toFixed(0)}%` : j.status === 'separating' ? `분리 ${j.stage ? j.stage + ' ' : ''}${(100 * j.progress).toFixed(0)}%` : '처리 중';
+    info.className = 'info'; info.textContent = `${{ fission: 'Fission · ', chain: 'Fission→DeFormer · ' }[j.model] || ''}${state} · ${when}`;
     a.append(title, info); row.append(a);
     if (canDelete) row.append(trash(j));
     return row;
@@ -329,9 +337,9 @@ function showJob(j) {
   $('#prog').style.width = (100 * (j.progress || 0)) + '%';
   let msg = j.status;
   if (j.status === 'downloading') msg = `다운로드 중 ${(100*(j.progress||0)).toFixed(0)}%` + (j.filename && j.filename !== j.url ? ` · ${j.filename}` : '');
-  if (j.status === 'separating') msg += ` ${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
+  if (j.status === 'separating') msg += ` ${j.stage ? j.stage + ' · ' : ''}${(100*j.progress).toFixed(0)}% · 남은 시간 ~${fmt(j.eta || 0)}`;
   if (j.status === 'queued' && j.queue) msg += ` (대기 ${j.queue})`;
-  if (j.status === 'done') msg = `완료 · ${j.filename}${j.source ? ` · ${j.source}` : ''} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (${j.model === 'fission' ? 'Stem Fission' : 'DeFormer-M'})` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
+  if (j.status === 'done') msg = `완료 · ${j.filename}${j.source ? ` · ${j.source}` : ''} · ${fmt(j.duration)} 곡을 ${(j.elapsed||0).toFixed(1)}s 만에 분리 (${{ fission: 'Stem Fission', chain: 'Stem Fission → DeFormer-M' }[j.model] || 'DeFormer-M'}${j.dereverb ? ' → 잔향 제거' : ''})` + (j.gain_db ? ` · 클리핑 방지로 전체 stem ${j.gain_db} dB` : '');
   if (j.status === 'error') msg = '에러: ' + j.error;
   $('#status').textContent = msg;
 }

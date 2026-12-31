@@ -75,5 +75,5 @@ def test_fission_is_opt_in_and_kept(monkeypatch, tmp_path):
 
 def test_fission_files_match():
     import fission
-    assert {f"stem-fission-v1-Large-{f}.pt" for f in fission.FILES} == set(tasks.FISSION_SHA)
+    assert {f"stem-fission-{name}-{f}.pt" for name, files in fission.FILES.items() for f in files} == set(tasks.FISSION_SHA)
     assert (fission.SOURCE, fission.WEIGHTS) == (tasks.FISSION_DIR, tasks.FISSION_WEIGHTS_DIR)

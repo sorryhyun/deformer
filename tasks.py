@@ -6,7 +6,7 @@
                                  # FlashAttention, RTX 30-series and newer) and DEFORMER_INT8 (comfy-kitchen's
                                  # int8 GEMM for the De-Mix linears, with its GPTQ weights)
                                  # DEFORMER_TRANSCRIBE=1 adds MuScriptor (stems -> MIDI, 5.5 GB, gated)
-                                 # DEFORMER_FISSION=1 adds Stem Fission (a second separator, 4 stems, 4.1 GB)
+                                 # DEFORMER_FISSION=1 adds Stem Fission (separates before DeFormer, and dereverb; 7.8 GB)
     python tasks.py test         # tests/ (pytest; CPU only, no network, no checkpoint)
     python tasks.py start        # web UI; env HOST / PORT / OPEN=0 / DEFORMER_COMPILE=0 / DEFORMER_COOKIES_BROWSER=0
 
@@ -43,7 +43,7 @@ INT8_REPO = "sorryhyun/deformer-m-int8-gptq"
 INT8_REV = "3c3155624fd7282b056e9f3fab04c76239f88fad"
 INT8_CKPT = ROOT / "checkpoints" / "deformer_m_demix_int8_gptq.safetensors"
 INT8_SHA = "6274d5d3f6d78612c702175a949f25784a31a3591fc09beea9393e073a3692ac"
-# Stem Fission v1-Large, optional (app/fission.py, which relies on private parts of this commit)
+# Stem Fission v1-Large and its dereverb model, optional (app/fission.py, which relies on private parts of this commit)
 FISSION_REPO = "facebookresearch/stem-fission"
 FISSION_REV = "68b464ecb92f6d6b60747e52a46279b77e401db5"
 FISSION_DIR = ROOT / "StemFission"
@@ -54,6 +54,8 @@ FISSION_SHA = {
     "stem-fission-v1-Large-vocals-9b7b98a7.pt": "9b7b98a72ad7f755ece33f4487fbeaedb1675a5706ea5548097a0d4332ce6331",
     "stem-fission-v1-Large-drums-d6cba0a7.pt": "d6cba0a7d0a549e09a0ade99a0e9678b76b4d3e05b6840b868324fe23a35fac2",
     "stem-fission-v1-Large-bass-ebeedc44.pt": "ebeedc44bbda1b64a4640c20b218326ae4bb34ce2ac99e070b604f1d72b54f5d",
+    "stem-fission-dereverb-v1-Large-encoder-1b0c2502.pt": "1b0c2502a00881cf2d9448030fd36070159c257a52eabc74890b93ddbfa0e8eb",
+    "stem-fission-dereverb-v1-Large-separator-c089cc9b.pt": "c089cc9b9369fda43719edb570abfd07ae90e8e97d4683e08dae66e0d6cf6528",
 }
 
 
@@ -205,12 +207,12 @@ def fetch_transcriber():
 
 
 def fetch_fission():
-    """Stem Fission's source and weights. Its few dependencies are in .venv already. Best effort: without it the page has no Fission button."""
+    """Stem Fission's source and weights. Its few dependencies are in .venv already. Best effort: without it DeFormer separates alone."""
     try:
         fetch_source(FISSION_REPO, FISSION_REV, FISSION_DIR)
         missing = [f for f in FISSION_SHA if not (FISSION_WEIGHTS_DIR / f).exists()]
         if missing:
-            say("downloading Stem Fission v1-Large (4.1 GB)")
+            say(f"downloading Stem Fission ({len(missing)} files, 7.8 GB for all {len(FISSION_SHA)})")
         for name in missing:
             run(VENV_PY, "-c", "from huggingface_hub import hf_hub_download as d; "
                 f"d('facebook/stem-fission', {name!r}, revision={FISSION_WEIGHTS_REV!r}, local_dir={str(FISSION_WEIGHTS_DIR)!r})")

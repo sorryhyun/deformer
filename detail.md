@@ -117,12 +117,17 @@ buttons are missing, run `make download` again: transcribers installed before th
 ## Stem Fission (optional)
 
 [Stem Fission](https://github.com/facebookresearch/stem-fission) v1-Large splits a song into 4 stems: vocals, drums, bass and
-other. `DEFORMER_FISSION=1 make download` adds it (4.1 GB); later downloads keep it, `DEFORMER_FISSION=0` removes it (the
-weights stay in `checkpoints/stem-fission/`). The page then has a "Fission 분리" button next to "분리 시작".
+other. `DEFORMER_FISSION=1 make download` adds it with its dereverb model (7.8 GB); later downloads keep them,
+`DEFORMER_FISSION=0` removes them (the weights stay in `checkpoints/stem-fission/`). The page then has:
 
-The quality choice applies to it too: 고속 is upstream's `medium`, 균형 `high` (3x the time) and 고품질 `highest` (6x). A 3:01
-song took 61 s at 고속 on an RTX 5070 Ti. The model loads and compiles at the first such job and then waits in RAM (2 GB)
-between jobs. Only vocals, drums and bass can be transcribed. Code and weights are MIT.
+- "분리 시작": Fission first, then DeFormer on Fission's `other`, for the same 12 stems. The vocals, drums and bass that DeFormer
+  still finds there are added to Fission's. Without Fission, DeFormer separates the song alone.
+- "Fission 분리": only Fission's 4 stems. Only vocals, drums and bass can be transcribed.
+- "잔향 제거": splits the vocals into `vocals` without reverb and `reverb`.
+
+Fission always runs at upstream's `medium`; the quality choice is DeFormer's only. A 3:01 song took 60 s for Fission, 149 s for
+DeFormer at 고품질 and 21 s for the reverb on an RTX 5070 Ti. Each Fission model loads and compiles at the first job that needs it
+and then waits in RAM (2 GB) between jobs. Code and weights are MIT.
 
 ## Faster kernels
 

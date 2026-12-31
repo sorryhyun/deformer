@@ -8,12 +8,18 @@ A minimal web UI around upstream [facebook/DeFormer](https://github.com/facebook
 
 `README.md` is the short user guide, `detail.md` the full one (options, YouTube login, transcription). Measurements and rejected variants are in `reports/`: read the matching one before changing precision, kernels or transcription, and put new results there, not here.
 
+## Do not obsess over bit-exactness
+
+Rounding differences between kernels, precisions or compiled and eager code are fine. fp32 is only for quantization, fp16 precision
+corrections and GPTQ; do not run it for anything else. Do not run SNR checks or benchmarks (Slakh included) unless the user asks for
+them. When asked to try something on a song, run just that and let the user listen.
+
 ## Commands
 
 ```bash
 make download                        # upstream @ UPSTREAM_REV, uv sync, sha256-verified checkpoint
 DEFORMER_TRANSCRIBE=1 make download  # adds MuScriptor (stems -> MIDI, 5.5 GB gated weights); kept until =0
-DEFORMER_FISSION=1 make download     # adds Stem Fission v1-Large (4 stems, 4.1 GB); kept until =0
+DEFORMER_FISSION=1 make download     # adds Stem Fission v1-Large and its dereverb model (7.8 GB); kept until =0
 make start                           # http://127.0.0.1:8417 (next free port if busy); HOST= PORT= OPEN=0
 DEFORMER_COMPILE=0 make start        # skip torch.compile: faster startup, slower, more VRAM
 make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline, no checkpoint
@@ -47,11 +53,13 @@ make test ARGS='-k url'              # pytest, a few seconds: CPU only, offline,
 - `compile_modules` compiles the hot pieces, not `forward()`, which would unroll the chunk and slot loops into one huge graph.
 - `fa2_attention.py` (exact) and `int8_linear.py` (W8A8, not exact) are optional kernels: installed by default, off with `DEFORMER_FA2=0` / `DEFORMER_INT8=0`, and the model must still run without either wheel. `FLASH_ATTN_FP16ACC_FWD64=1` has to be set before `flash_attn` is imported.
 - The GPTQ file's codes are already rotated and carry their own ConvRot groups; `INT8_PLAN` only applies when quantizing at load. Changing the groups therefore needs a new GPTQ run (`scripts/int8_gptq.py`).
-- Compare variants against an fp32 pass, not bf16, on 30+ segments: single ones move by ±2 dB with any change.
+- In that fp32 work (quantization, fp16 corrections, GPTQ), compare against the fp32 pass, not bf16, on 30+ segments: single ones move by ±2 dB with any change.
 
-**`app/fission.py`** — optional second separator, Stem Fission v1-Large (`StemFission/`, pinned at `FISSION_REV`; never edit it).
+**`app/fission.py`** — optional Stem Fission v1-Large and dereverb-v1-Large (`StemFission/`, pinned at `FISSION_REV`; never edit it).
 - Patches upstream's attention and `_rotary`, and relies on more of its internals (listed in the file): check them when bumping.
-- Loaded at the first Fission job, moved to RAM after each. Numbers in `reports/fission.md`.
+- "분리 시작" is the chain (`separate_job` in `server.py`): Fission, DeFormer on its `other`, then dereverb if ticked. DeFormer alone without Fission.
+- Always `medium`; the page's quality choice is DeFormer's only.
+- Loaded at the first job that needs them, moved to RAM after each. Numbers in `reports/fission.md`.
 
 **`app/transcribe.py`** — optional stems -> MIDI with MuScriptor (group `transcribe`), loaded per job and freed after it.
 - `decode` batches sections of all stems. Prompt a chunk only with notes left sounding; do not restore the library's forcing of "nothing sounding".
